@@ -340,6 +340,80 @@ test("a refused URL error omits query, fragment and userinfo", async () => {
   );
 });
 
+test("a file: URL is rejected before any fetch", async () => {
+  const requested: string[] = [];
+  const egress: Egress = {
+    proxyUrl: "http://127.0.0.1:9",
+    fetch(url) {
+      requested.push(url);
+      return Promise.resolve(
+        new Response("<html><body>secret</body></html>", {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        }),
+      );
+    },
+    close: () => Promise.resolve(),
+  };
+  await assert.rejects(
+    () => read("file:///etc/passwd", egress, checkUrl()),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /http/i);
+      assert.match(error.message, /https/i);
+      return true;
+    },
+  );
+  assert.deepEqual(requested, []);
+});
+
+test("a javascript: URL is rejected before any fetch", async () => {
+  const requested: string[] = [];
+  const egress: Egress = {
+    proxyUrl: "http://127.0.0.1:9",
+    fetch(url) {
+      requested.push(url);
+      return Promise.resolve(
+        new Response("<html><body>secret</body></html>", {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        }),
+      );
+    },
+    close: () => Promise.resolve(),
+  };
+  await assert.rejects(
+    () => read("javascript:alert(1)", egress, checkUrl()),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /http/i);
+      assert.match(error.message, /https/i);
+      return true;
+    },
+  );
+  assert.deepEqual(requested, []);
+});
+
+test("a Next.js App Router article with __next_f data stays on the HTML tier", async () => {
+  const paragraph = "Harbour tides rise and fall along the coast. ".repeat(100);
+  const payload = "n".repeat(4680);
+  const html = `<!doctype html><html><head><title>Story</title></head><body><article><h1>Story</h1><p>${paragraph}</p></article><script>self.__next_f.push([1,${JSON.stringify(payload)}])</script></body></html>`;
+  const result = await read("http://example.test/next-article", htmlEgress(html), checkUrl());
+  assert.equal(result.ok, true);
+  assert.ok(result.ok);
+  assert.equal(result.tier, "http");
+  assert.match(result.content, /Harbour tides rise and fall along the coast/);
+});
+
+test("a client-rendered app shell still needs the browser", async () => {
+  const html =
+    '<!doctype html><html><head><title>App</title></head><body><div id="root"></div><script src="/_next/static/chunks/main.js"></script><script>self.__next_f.push([1,"0:[\\"$\\",\\"$L1\\",null,{}]\\n"])</script></body></html>';
+  const result = await read("http://example.test/app-shell", htmlEgress(html), checkUrl());
+  assert.equal(result.ok, false);
+  assert.ok(!result.ok);
+  assert.match(result.reason, /script/i);
+});
+
 test("a denied llms.txt redirect still returns the site root page", async () => {
   const html =
     "<!doctype html><title>Home</title><h1>Home page</h1><p>Welcome to the harbour notes site with enough text to read.</p>";
