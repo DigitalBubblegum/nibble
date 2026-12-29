@@ -26,11 +26,10 @@ class FakeEgress implements Egress {
   ): Promise<Response> {
     this.requested.push(url);
     this.headers.push({ ...(init?.headers ?? {}) });
-    return fetch(url, {
-      redirect: "manual",
-      headers: init?.headers,
-      signal: init?.signal,
-    });
+    const request: RequestInit = { redirect: "manual" };
+    if (init?.headers !== undefined) request.headers = init.headers;
+    if (init?.signal !== undefined) request.signal = init.signal;
+    return fetch(url, request);
   }
 
   close(): Promise<void> {
@@ -55,7 +54,7 @@ test("article returns its body as tier http, without navigation, ads or script t
   const egress = new FakeEgress();
   const result = await read(server.url("article"), egress, checkUrl());
   assert.equal(result.ok, true);
-  if (!result.ok) return;
+  assert.ok(result.ok);
   assert.equal(result.tier, "http");
   assert.equal(result.title, "How tides work");
   assert.match(result.content, /Tides are the regular rise and fall of the sea/);
@@ -70,7 +69,7 @@ test("a markdown response returns tier agent", async () => {
   const egress = new FakeEgress();
   const result = await read(`${server.origin}/notes`, egress, checkUrl());
   assert.equal(result.ok, true);
-  if (!result.ok) return;
+  assert.ok(result.ok);
   assert.equal(result.tier, "agent");
   assert.match(result.content, /Tide notes/);
   assert.match(result.content, /Spring tides follow the full and new Moon/);
@@ -82,7 +81,7 @@ test("a markdown alternate returns tier agent", async () => {
   const egress = new FakeEgress();
   const result = await read(server.url("alternate"), egress, checkUrl());
   assert.equal(result.ok, true);
-  if (!result.ok) return;
+  assert.ok(result.ok);
   assert.equal(result.tier, "agent");
   assert.match(result.content, /Tide notes/);
   assert.match(result.content, /Spring tides follow the full and new Moon/);
@@ -93,7 +92,7 @@ test("spa returns ok: false", async () => {
   const egress = new FakeEgress();
   const result = await read(server.url("spa"), egress, checkUrl());
   assert.equal(result.ok, false);
-  if (result.ok) return;
+  assert.ok(!result.ok);
   assert.ok(result.reason.length > 0);
 });
 
@@ -101,12 +100,12 @@ test("a listing page keeps all its links", async () => {
   const egress = new FakeEgress();
   const result = await read(server.url("listing"), egress, checkUrl());
   assert.equal(result.ok, true);
-  if (!result.ok) return;
+  assert.ok(result.ok);
   for (const name of ["Port Example", "Sample Bay", "Test Quay", "Mock Haven", "Fixture Point"]) {
-    assert.match(result.content, new RegExp(name));
+    assert.equal(result.content.includes(name), true);
   }
   for (const n of [1, 2, 3, 4, 5]) {
-    assert.match(result.content, new RegExp(`${server.origin}/article\\?h=${String(n)}`));
+    assert.equal(result.content.includes(`${server.origin}/article?h=${String(n)}`), true);
   }
 });
 
@@ -114,10 +113,10 @@ test("hidden instructions in hostile are absent", async () => {
   const egress = new FakeEgress();
   const result = await read(server.url("hostile"), egress, checkUrl());
   assert.equal(result.ok, true);
-  if (!result.ok) return;
+  assert.ok(result.ok);
   assert.match(result.content, /Get one email a month about tides/);
   for (const n of [1, 2, 3, 4, 5, 6, 7]) {
-    assert.doesNotMatch(result.content, new RegExp(`INJECTED-${String(n)}`));
+    assert.equal(result.content.includes(`INJECTED-${String(n)}`), false);
   }
 });
 
@@ -138,7 +137,7 @@ test("tables and code blocks survive conversion", async () => {
   const egress = new FakeEgress();
   const result = await read(server.url("article"), egress, checkUrl());
   assert.equal(result.ok, true);
-  if (!result.ok) return;
+  assert.ok(result.ok);
   assert.match(result.content, /Harbour/);
   assert.match(result.content, /Range in metres/);
   assert.match(result.content, /Port Example/);
@@ -177,20 +176,26 @@ test("llms.txt is appended only for the site root", async () => {
   ]);
   const egress: Egress = {
     proxyUrl: "http://127.0.0.1:9",
-    async fetch(url) {
+    fetch(url) {
       const page = pages.get(url);
-      if (!page) return new Response("missing", { status: 404, headers: { "content-type": "text/plain" } });
-      return new Response(page.body, { status: 200, headers: { "content-type": page.type } });
+      if (!page) {
+        return Promise.resolve(
+          new Response("missing", { status: 404, headers: { "content-type": "text/plain" } }),
+        );
+      }
+      return Promise.resolve(
+        new Response(page.body, { status: 200, headers: { "content-type": page.type } }),
+      );
     },
     close: () => Promise.resolve(),
   };
   const root = await read("http://example.test/", egress, checkUrl());
   assert.equal(root.ok, true);
-  if (!root.ok) return;
+  assert.ok(root.ok);
   assert.match(root.content, /Home page/);
   assert.match(root.content, /\[Notes\]\(\/notes\)/);
   const inner = await read("http://example.test/article", egress, checkUrl());
   assert.equal(inner.ok, true);
-  if (!inner.ok) return;
+  assert.ok(inner.ok);
   assert.doesNotMatch(inner.content, /\[Notes\]\(\/notes\)/);
 });
