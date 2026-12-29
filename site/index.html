@@ -15,11 +15,30 @@
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://digitalbubblegum.github.io/nibble/" />
-    <meta name="color-scheme" content="light dark" />
+    <meta property="og:image" content="https://digitalbubblegum.github.io/nibble/social.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="A mouse-shaped bite eating a cluttered web page, with clean text left behind it."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#f8f2f5" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1a0f18" media="(prefers-color-scheme: dark)" />
+    <script>
+      const root = document.documentElement;
+      root.classList.add("js");
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) root.classList.add("play");
+      try {
+        const theme = localStorage.getItem("nibble-theme");
+        if (["light", "dark", "mono"].includes(theme)) root.dataset.theme = theme;
+      } catch {}
+    </script>
     <link rel="canonical" href="https://digitalbubblegum.github.io/nibble/" />
     <link rel="alternate" type="text/markdown" href="index.md" title="This page for agents" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="style.css" />
+    <script src="page.js" type="module" onerror="root.classList.remove('js', 'play')"></script>
     <script src="live.js" type="module"></script>
   </head>
   <body>
@@ -30,9 +49,15 @@
             d="M24 0H96A24 24 0 0 1 120 24V51.17H106.9A24 24 0 1 0 61.75 53A74 74 0 0 0 19.93 79.44A9 9 0 0 0 27 94H120V96A24 24 0 0 1 96 120H24A24 24 0 0 1 0 96V24A24 24 0 0 1 24 0Z"
           />
           <circle cx="62" cy="77" r="6" />
-          <circle cx="27" cy="85" r="9.4" fill="#f27c9b" /></svg
+          <circle cx="27" cy="85" r="9.4" class="nose" /></svg
         >nibble</span
       >
+      <fieldset class="themes needs-js">
+        <legend>Theme</legend>
+        <input type="radio" name="theme" value="light" aria-label="Light" title="Light" />
+        <input type="radio" name="theme" value="dark" aria-label="Dark" title="Dark" />
+        <input type="radio" name="theme" value="mono" aria-label="Mono" title="Mono" />
+      </fieldset>
       <a href="https://github.com/DigitalBubblegum/nibble">GitHub</a>
     </header>
 
@@ -47,24 +72,65 @@
           <p class="actions">
             <a class="button" href="https://github.com/DigitalBubblegum/nibble">Follow the build on GitHub</a>
           </p>
-          <p class="status">In development. There is nothing to install yet.</p>
+          <p class="status">
+            In development. There is nothing to install yet, so this demo is an illustration.
+          </p>
         </div>
 
         <figure>
-          <div class="page">
-            <p class="url">jobs.example.test/apply</p>
-            <pre><code># Apply: Backend Engineer
-Remote, payments team.
+          <div class="stage">
+            <div class="page">
+              <p class="url">jobs.example.test/apply</p>
+              <pre><code># Apply: Backend Engineer
+Remote role<span class="wide"> on the payments team</span>.
 
 ## About you
 <b>e1</b> text "First name" *
 <b>e2</b> text "Email" *
-<b>e3</b> file "Resume" * (pdf)
+<b>e3</b> file "Resume" * (pdf<span class="wide">, docx</span>)
 <b>e4</b> combobox "Country" *
-<b>e5</b> radio "Visa?" * (Yes | No)
-<b>e6</b> button "Submit"</code></pre>
+<b>e5</b> radio "Visa<span class="wide"> sponsorship</span>?" * (Yes | No)
+<b>e6</b> button "Submit<span class="wide"> application</span>"</code></pre>
+            </div>
+            <div class="clutter" aria-hidden="true">
+              <p class="c-ad">LAST CHANCE! Become a Premium Applicant</p>
+              <p class="c-nav"><b>JobbleHut</b><i>Jobs</i><i>Quizzes</i><i>Horoscopes</i><i>Log in</i></p>
+              <div class="c-form">
+                <b>Backend Engineer</b><small>Remote, payments team</small><i>First name</i><i>Email</i
+                ><i>Upload resume</i><i>Country</i><u>Submit</u>
+              </div>
+              <p class="c-video">Is your chair ruining your career?</p>
+              <p class="c-side">WIN a standing desk</p>
+              <p class="c-news"><b>WAIT! Don't go!</b>Get job alerts every nine minutes.<u>Yes please</u></p>
+              <p class="c-chat">Hi! I'm Jobbo. Need help?</p>
+              <p class="c-cookie">
+                <b>We care about your privacy</b><span>So do our 412 partners.</span><u>Accept all</u
+                ><u>Manage 412 choices</u>
+              </p>
+            </div>
+            <div class="teeth"></div>
+            <span class="crumb"></span><span class="crumb"></span><span class="crumb"></span
+            ><span class="crumb"></span><span class="crumb"></span>
+            <svg class="mouse" viewBox="-104 16 124 82" aria-hidden="true">
+              <path
+                d="M20 51.17H-13.1A24 24 0 1 0 -58.25 53A74 74 0 0 0 -100.07 79.44A9 9 0 0 0 -93 94H20Z"
+              />
+              <circle class="eye" cx="-58" cy="77" r="6" />
+              <circle class="nose" cx="-93" cy="85" r="9.4" />
+            </svg>
           </div>
-          <figcaption>The planned format: a job application, as text.</figcaption>
+          <div class="controls needs-js">
+            <input
+              id="bite"
+              type="range"
+              min="0"
+              max="100"
+              step="any"
+              value="100"
+              aria-label="How much of the page has been eaten"
+            />
+            <button id="replay" type="button">Replay</button>
+          </div>
         </figure>
       </section>
 

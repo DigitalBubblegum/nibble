@@ -8,28 +8,39 @@
 
 :root {
   color-scheme: light dark;
+  --ground: light-dark(#f8f2f5, #1a0f18);
+  --surface: light-dark(#fff, #281824);
+  --ink: light-dark(#2b1426, #f6eaf0);
+  --soft: light-dark(#674b5f, #c3a9b9);
+  --line: light-dark(#e8dae1, #45313f);
+  --ring: light-dark(#8f7386, #927789);
+  --nose: light-dark(#e3256b, #ff5c93); /* shapes only */
+  --band: #d81f63; /* a deeper razzmatazz: white text on it measures 4.9:1 */
+  --band-ink: #fff;
+  --display: "Hanken Grotesk", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --gutter: max(1.5rem, (100vw - 74rem) / 2);
+  --space: clamp(5rem, 11vw, 9rem);
+}
+
+[data-theme="light"],
+[data-theme="mono"] {
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+[data-theme="mono"] {
   --ground: #fff;
   --surface: #f4f5f7;
   --ink: #14161a;
   --soft: #4b515b;
   --line: #d9dce1;
   --ring: #858c97;
-  --pink: #f27c9b; /* shapes only: too light for text on white */
-  --display: "Hanken Grotesk", system-ui, sans-serif;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --gutter: max(1.5rem, (100vw - 70rem) / 2);
-  --space: clamp(5rem, 11vw, 9rem);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ground: #0f1114;
-    --surface: #191c21;
-    --ink: #f3f4f6;
-    --soft: #b7bdc7;
-    --line: #30353d;
-    --ring: #7d8591;
-  }
+  --nose: #f27c9b;
+  --band: #14161a;
 }
 
 * {
@@ -120,6 +131,7 @@ section {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 1.25rem;
   padding-block: 1.5rem;
 }
 
@@ -131,8 +143,70 @@ section {
   line-height: 1;
 }
 
-.logo svg {
+.logo {
+  margin-right: auto;
+}
+
+svg {
   fill: currentColor;
+}
+
+.nose {
+  fill: var(--nose);
+}
+
+:root:not(.js) .needs-js {
+  display: none;
+}
+
+/* Theme control: three swatches, one ring. */
+
+.themes {
+  display: flex;
+  gap: 0.35rem;
+  padding: 0;
+  border: 0;
+}
+
+legend {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+.themes input {
+  appearance: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 2px solid var(--ground);
+  border-radius: 50%;
+  outline: 1px solid var(--ring);
+  outline-offset: -3px;
+  cursor: pointer;
+}
+
+.themes [value="light"] {
+  background: linear-gradient(90deg, #f8f2f5 50%, #e3256b 50%);
+}
+
+.themes [value="dark"] {
+  background: linear-gradient(90deg, #1a0f18 50%, #ff5c93 50%);
+}
+
+.themes [value="mono"] {
+  background: linear-gradient(90deg, #fff 50%, #14161a 50%);
+}
+
+.themes input:checked {
+  outline: 2px solid var(--ink);
+  outline-offset: -1px;
+}
+
+.themes input:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
 }
 
 .hero,
@@ -146,6 +220,7 @@ section {
 /* Hero */
 
 .hero {
+  grid-template-columns: 1fr 1.2fr;
   align-items: center;
   padding-block: clamp(3rem, 7vw, 6rem) var(--space);
 }
@@ -185,34 +260,312 @@ figure {
   min-width: 0;
 }
 
-.page {
-  padding: 2rem;
+/* The stage: a cluttered page on top of the clean one, and a mouse that eats it. */
+
+.stage {
+  position: relative;
+  overflow: hidden;
+  height: 30.375rem; /* 13.5 bites tall */
   border-radius: 1.25rem;
   background: var(--surface);
 }
 
+.page {
+  padding: 2.5rem 2.25rem 0;
+}
+
+.clutter,
+.teeth,
+.mouse,
+.crumb {
+  display: none;
+  position: absolute;
+}
+
+.js .clutter,
+.js .teeth,
+.js .mouse,
+.js .crumb {
+  display: block;
+}
+
+.js:not(.play) .clutter {
+  clip-path: inset(0 100% 0 0);
+}
+
+.teeth {
+  top: 0;
+  left: -18px;
+  width: 19px;
+  height: 100%;
+  background: radial-gradient(circle at 100% 50%, var(--surface) 18px, transparent 18.5px) 0 0 / 19px 36px;
+  transform: translateX(-20px);
+  will-change: transform;
+}
+
+.mouse {
+  --tall: 15.5rem;
+  top: calc(50% - var(--tall) / 2);
+  left: calc(var(--tall) / 82 * -104);
+  width: calc(var(--tall) / 82 * 124);
+  height: var(--tall);
+  fill: var(--surface);
+  transform: translateX(-200%);
+  transform-origin: 84% 70%;
+  will-change: transform;
+}
+
+.eye {
+  fill: var(--ink);
+}
+
+.crumb {
+  top: 66%;
+  left: 0;
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 0.2rem;
+  background: #35589c;
+  opacity: 0;
+}
+
+.crumb:nth-of-type(even) {
+  background: #e8622c;
+}
+
+/* An invented site, so its colours do not follow the theme. Mid-tones, so both a white and a dark mouse stand out. */
+.clutter {
+  inset: 0;
+  overflow: hidden;
+  background: #5b7fc4;
+  color: #fff;
+  font:
+    0.875rem/1.3 Verdana,
+    "DejaVu Sans",
+    sans-serif;
+  will-change: clip-path;
+}
+
+[data-theme="mono"] .clutter,
+[data-theme="mono"] .crumb {
+  filter: grayscale(1);
+}
+
+.clutter > * {
+  position: absolute;
+  max-width: none;
+}
+
+.clutter b,
+.clutter small {
+  display: block;
+}
+
+.clutter i {
+  font-style: normal;
+}
+
+.clutter u {
+  display: inline-block;
+  margin: 0.5rem 0.6rem 0 0;
+  padding: 0.3rem 0.7rem;
+  border-radius: 0.25rem;
+  background: #14532d;
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.c-ad {
+  inset: 0 0 auto;
+  height: 2.35rem;
+  line-height: 2.35rem;
+  background: #c2410c;
+  font-weight: 700;
+  text-align: center;
+}
+
+.c-nav {
+  inset: 2.35rem 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  padding: 0.6rem 1rem;
+  background: #1e3a78;
+  white-space: nowrap;
+}
+
+.c-nav b {
+  font-size: 1.25rem;
+}
+
+.c-form {
+  top: 6.2rem;
+  left: 1rem;
+  width: 47%;
+  padding: 0.9rem;
+  background: #3f62ab;
+}
+
+.c-form b {
+  font-size: 1.1rem;
+}
+
+.c-form i {
+  display: block;
+  margin-top: 0.45rem;
+  padding: 0.3rem 0.5rem;
+  background: #a3bae4;
+  color: #15233f;
+}
+
+.c-video {
+  top: 6.2rem;
+  right: 1rem;
+  width: 44%;
+  height: 8.5rem;
+  padding: 5rem 0.8rem 0;
+  background: #2b8a83;
+  font-weight: 700;
+}
+
+.c-video::before {
+  position: absolute;
+  top: 1.1rem;
+  left: calc(50% - 1rem);
+  border: 1.4rem solid transparent;
+  border-left: 2.2rem solid #fff;
+  content: "";
+}
+
+.c-side {
+  right: 1rem;
+  bottom: 7.4rem;
+  width: 9.5rem;
+  padding: 1rem;
+  background: #8b55bd;
+  font:
+    700 1.35rem/1.1 Verdana,
+    "DejaVu Sans",
+    sans-serif;
+}
+
+.c-news {
+  top: 13rem;
+  left: 33%;
+  width: 16.5rem;
+  padding: 1rem;
+  background: #c9571f;
+  box-shadow: 0 0.5rem 1.5rem #0006;
+}
+
+.c-news b {
+  font-size: 1.3rem;
+}
+
+.c-news u {
+  display: table;
+}
+
+.c-cookie span {
+  margin-right: 0.8rem;
+}
+
+.c-chat {
+  right: 0.8rem;
+  bottom: 6.2rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: 1rem 1rem 0;
+  background: #15803d;
+}
+
+.c-cookie {
+  inset: auto 0 0;
+  padding: 0.8rem 1rem;
+  background: #16223f;
+}
+
+/* The slider's handle is the nose. It runs right to left, like the mouse. */
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  margin-top: 1rem;
+}
+
+#bite {
+  flex: 1;
+  min-width: 0;
+  height: 2.75rem;
+  margin: 0;
+  appearance: none;
+  background: linear-gradient(var(--ring), var(--ring)) center / 100% 2px no-repeat;
+  cursor: grab;
+  direction: rtl;
+}
+
+#bite:active {
+  cursor: grabbing;
+}
+
+#bite::-webkit-slider-thumb {
+  appearance: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--nose);
+}
+
+#bite::-moz-range-thumb {
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--nose);
+}
+
+#replay {
+  min-height: 2.75rem;
+  padding: 0.5rem 1.1rem;
+  border: 1px solid var(--ring);
+  border-radius: 0.65rem;
+  background: none;
+  color: inherit;
+  font:
+    600 1.0625rem system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+
+#replay:hover {
+  border-color: var(--ink);
+  background: var(--surface);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #replay {
+    display: none;
+  }
+}
+
 .url {
-  margin-bottom: 1.5rem;
-  padding-bottom: 1.25rem;
+  margin-bottom: 1.25rem;
+  padding-bottom: 1rem;
   border-bottom: 1px solid var(--line);
   color: var(--soft);
   font: 1rem var(--mono);
 }
 
 pre {
-  font-size: 1rem;
-  line-height: 1.75;
+  font-size: 1.1875rem;
+  line-height: 1.7;
   white-space: pre-wrap;
 }
 
 pre code {
   font-size: inherit;
-}
-
-figcaption {
-  margin-top: 1rem;
-  color: var(--soft);
-  font-size: 1.0625rem;
 }
 
 /* Live build status */
@@ -284,8 +637,8 @@ ul li:hover a {
 
 [data-state="building"] .state::before,
 [data-state="review"] .state::before {
-  border-color: var(--pink);
-  background: var(--pink);
+  border-color: var(--nose);
+  background: var(--nose);
 }
 
 [data-state="done"] .state,
@@ -338,8 +691,8 @@ dt {
 /* The honest number */
 
 .score {
-  background: var(--ink);
-  color: var(--ground);
+  background: var(--band);
+  color: var(--band-ink);
 }
 
 .score h2 {
@@ -377,11 +730,46 @@ footer {
 
 @media (max-width: 44rem) {
   .page {
-    padding: 1.25rem;
+    padding: 1.5rem 1.25rem 0;
   }
 
   pre {
     font-size: 0.875rem;
+  }
+
+  .stage {
+    height: 22.5rem;
+  }
+
+  .mouse {
+    --tall: 10rem;
+  }
+
+  .bar {
+    gap: 0.9rem;
+  }
+
+  .clutter {
+    font-size: 0.75rem;
+  }
+
+  .c-news {
+    left: 22%;
+    width: 13rem;
+  }
+
+  .c-ad {
+    white-space: nowrap;
+    font-size: 0.65rem;
+  }
+
+  .wide {
+    display: none;
+  }
+
+  .c-side,
+  .c-cookie u + u {
+    display: none;
   }
 
   ul li {
@@ -399,10 +787,26 @@ footer {
   }
 }
 
-/* A full white band would glare on a dark page. */
-@media (prefers-color-scheme: dark) {
-  .score {
-    background: var(--surface);
-    color: var(--ink);
-  }
+/* 404 */
+
+.lost {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  min-height: 100svh;
+  padding-block: 3rem;
+}
+
+.lost svg {
+  width: clamp(9rem, 24vw, 14rem);
+  margin-bottom: 3rem;
+}
+
+.lost p {
+  margin-top: 1.25rem;
+  font-size: 1.25rem;
+}
+
+.lost .button {
+  margin-top: 2rem;
 }
