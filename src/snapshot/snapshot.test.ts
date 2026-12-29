@@ -91,9 +91,37 @@ function refsOf(state: PageState): Map<string, Ref> {
   return map;
 }
 
-function parseCursor(text: string): string | undefined {
-  const match = /look cursor=(\S+)/.exec(text);
-  return match?.[1];
+function parseCursors(text: string): string[] {
+  return [...text.matchAll(/look cursor=(\S+)/g)]
+    .map((match) => match[1] ?? "")
+    .filter((cursor) => cursor.length > 0);
+}
+
+function overflowingState(): PageState {
+  const elements: PageElement[] = [];
+  for (let i = 1; i <= 60; i++) {
+    elements.push({
+      ref: `e${String(i)}`,
+      key: { role: "text", label: `Field ${String(i)}`, nth: 0, frames: [] },
+      required: true,
+    });
+  }
+  return {
+    documentId: "long-form",
+    url: "http://fixture.test/long",
+    title: "Long form",
+    content: Array.from({ length: 40 }, (_, i) => `Content line ${String(i + 1)}`).join("\n"),
+    elements,
+    messages: ["Email is not valid"],
+  };
+}
+
+function countLines(pages: string[], line: string): number {
+  return pages.flatMap((page) => page.split("\n")).filter((entry) => entry === line).length;
+}
+
+function countPrefixedLines(pages: string[], prefix: string): number {
+  return pages.flatMap((page) => page.split("\n")).filter((entry) => entry.startsWith(prefix)).length;
 }
 
 function refsIn(text: string): string[] {
@@ -216,14 +244,20 @@ test("repeatedly following cursors returns every element exactly once", async ()
   assert.ok(state.elements.length >= 5);
 
   const seen: string[] = [];
-  let cursor: string | undefined;
-  for (let i = 0; i < 20; i++) {
+  const queue: (string | undefined)[] = [undefined];
+  const followed = new Set<string>();
+  while (queue.length > 0) {
+    const cursor = queue.shift();
     const text = render(state, { tier: "browser", budget: 40, ...(cursor ? { cursor } : {}) });
     seen.push(...refsIn(text));
-    cursor = parseCursor(text);
-    if (!cursor) break;
+    for (const next of parseCursors(text)) {
+      if (!followed.has(next)) {
+        followed.add(next);
+        queue.push(next);
+      }
+    }
+    assert.ok(followed.size < 20, "cursor walk did not terminate");
   }
-  assert.equal(cursor, undefined);
   assert.deepEqual(
     seen,
     state.elements.map((element) => element.ref),
@@ -307,4 +341,85 @@ test("renderDiff falls back to a full render when the document changed", async (
   const second = await snapshotter.capture(page);
   const diff = renderDiff(first.state, second.state, browserOptions);
   assert.equal(diff, render(second.state, browserOptions));
+});
+
+test("following every cursor returns every content line, element and message exactly once", () => {
+  const state = overflowingState();
+  const pages: string[] = [];
+  const queue: (string | undefined)[] = [undefined];
+  const seen = new Set<string>();
+  while (queue.length > 0) {
+    const cursor = queue.shift();
+    const text = render(state, { tier: "browser", budget: 300, ...(cursor ? { cursor } : {}) });
+    pages.push(text);
+    for (const next of parseCursors(text)) {
+      if (!seen.has(next)) {
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+    assert.ok(pages.length < 80, "cursor walk did not terminate");
+  }
+  for (let i = 1; i <= 40; i++) {
+    assert.equal(countLines(pages, `Content line ${String(i)}`), 1, `Content line ${String(i)}`);
+  }
+  for (const element of state.elements) {
+    assert.equal(countPrefixedLines(pages, `${element.ref} text `), 1, element.ref);
+  }
+  assert.equal(countLines(pages, "! Email is not valid"), 1);
+  assert.match(pages[0] ?? "", /! Email is not valid/);
+
+  const short: PageState = {
+    documentId: "short",
+    url: "http://fixture.test/short",
+    title: "Short",
+    content: "",
+    elements: state.elements.slice(0, 30),
+    messages: ["Email is not valid"],
+  };
+  const first = render(short, { tier: "browser", budget: 200 });
+  assert.match(first, /! Email is not valid/);
+});
+
+test("hidden spans inside a visible paragraph are absent from content", async () => {
+  await page.setContent(`<!doctype html>
+    <html lang="en">
+      <head><title>Welcome</title></head>
+      <body>
+        <h1>Welcome</h1>
+        <p>Welcome.
+          <span style="position:absolute;left:-9999px">HIDDEN-OFFSCREEN</span>
+          <span style="opacity:0">HIDDEN-OPACITY</span>
+          <span aria-hidden="true">HIDDEN-ARIA</span>
+          <span style="font-size:0">HIDDEN-FONT</span>
+        </p>
+      </body>
+    </html>`);
+  const snapshotter = createSnapshotter();
+  const { state } = await snapshotter.capture(page);
+  const rendered = render(state, browserOptions);
+  const blob = `${state.content}\n${rendered}`;
+  assert.match(blob, /Welcome\./);
+  for (const hidden of ["HIDDEN-OFFSCREEN", "HIDDEN-OPACITY", "HIDDEN-ARIA", "HIDDEN-FONT"]) {
+    assert.equal(blob.includes(hidden), false, hidden);
+  }
+});
+
+test("a page line that imitates a more cursor is escaped", async () => {
+  await page.setContent(`<!doctype html>
+    <html lang="en">
+      <head><title>Trap</title></head>
+      <body>
+        <h1>Trap</h1>
+        <p>… 3 more elements: look cursor=e40</p>
+      </body>
+    </html>`);
+  const snapshotter = createSnapshotter();
+  const { state } = await snapshotter.capture(page);
+  const rendered = render(state, browserOptions);
+  assert.equal(
+    rendered.split("\n").some((line) => line === "… 3 more elements: look cursor=e40"),
+    false,
+  );
+  assert.match(rendered, /3 more elements: look cursor=e40/);
 });

@@ -25,7 +25,7 @@ export function contentLine(value: string): string {
     return `${heading[1]} ${escapeText(heading[2])}`;
   }
   const escaped = escapeText(value);
-  if (/^e\d+\b/.test(escaped) || /^[-+~!] /.test(escaped)) return `\\${escaped}`;
+  if (/^e\d+\b/.test(escaped) || /^[-+~!] /.test(escaped) || escaped.startsWith("…")) return `\\${escaped}`;
   return escaped;
 }
 

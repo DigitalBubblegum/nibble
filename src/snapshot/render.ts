@@ -14,7 +14,7 @@ export function renderPage(state: PageState, options: RenderOptions): string {
   const messageLines = state.messages.map((message) => `! ${escapeText(message)}`);
 
   if (cursor?.kind === "c") {
-    return pack(header, [], contentLines.slice(cursor.index), messageLines, budget, 0, cursor.index, true);
+    return pack(header, [], contentLines.slice(cursor.index), [], budget, 0, cursor.index, true);
   }
   const start = cursor?.kind === "e" ? cursor.index : 0;
   return pack(
@@ -128,11 +128,6 @@ function pack(
       lines.push(line);
       usedContent += 1;
     }
-    if (usedContent < content.length && elements.length === 0) {
-      const left = content.length - usedContent;
-      lines.push(`… ${String(left)} more lines: look cursor=c${String(contentOffset + usedContent)}`);
-      return `${lines.join("\n").trimEnd()}\n`;
-    }
     if (content.length > 0 && usedContent > 0) lines.push("");
   } else {
     for (const line of content) {
@@ -140,11 +135,6 @@ function pack(
       if (usedContent > 0 && tokens(next) > budget) break;
       lines.push(line);
       usedContent += 1;
-    }
-    if (usedContent < content.length) {
-      const left = content.length - usedContent;
-      lines.push(`… ${String(left)} more lines: look cursor=c${String(contentOffset + usedContent)}`);
-      return `${lines.join("\n").trimEnd()}\n`;
     }
   }
   let usedElements = 0;
@@ -154,14 +144,13 @@ function pack(
     lines.push(line);
     usedElements += 1;
   }
-  if (usedElements < elements.length) {
-    const left = elements.length - usedElements;
-    lines.push(`… ${String(left)} more elements: look cursor=e${String(elementOffset + usedElements)}`);
-    return `${lines.join("\n").trimEnd()}\n`;
-  }
   if (usedContent < content.length) {
     const left = content.length - usedContent;
     lines.push(`… ${String(left)} more lines: look cursor=c${String(contentOffset + usedContent)}`);
+  }
+  if (usedElements < elements.length) {
+    const left = elements.length - usedElements;
+    lines.push(`… ${String(left)} more elements: look cursor=e${String(elementOffset + usedElements)}`);
   }
   for (const line of messages) lines.push(line);
   return `${lines.join("\n").trimEnd()}\n`;

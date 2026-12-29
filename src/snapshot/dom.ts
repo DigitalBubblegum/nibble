@@ -141,7 +141,7 @@ export function contentLines(): string[] {
       if (!(el instanceof HTMLElement) || !shown(el)) continue;
       if (el.closest("label, button, select, textarea")) continue;
       if (el.tagName === "LI" && el.querySelector("a, button, input, select, textarea")) continue;
-      const text = el.innerText.replace(/\s+/g, " ").trim();
+      const text = visibleText(el);
       if (!text) continue;
       const tag = el.tagName.toLowerCase();
       if (/^h[1-6]$/.test(tag)) lines.push(`${"#".repeat(Number(tag.slice(1)))} ${text}`);
@@ -151,8 +151,54 @@ export function contentLines(): string[] {
       if (host.shadowRoot) visit(host.shadowRoot);
     }
   };
+  const visibleText = (el: HTMLElement): string => {
+    const parts: string[] = [];
+    const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      const parent = node.parentElement;
+      if (parent && shown(parent)) parts.push(node.textContent ?? "");
+      node = walker.nextNode();
+    }
+    return parts.join(" ").replace(/\s+/g, " ").trim();
+  };
+
   visit(document);
   return lines;
+}
+
+function visibleAlertText(el: HTMLElement): string {
+  const shown = (node: Element): boolean => {
+    if (!(node instanceof HTMLElement)) return false;
+    let current: Element | null = node;
+    while (current) {
+      const style = current.ownerDocument.defaultView?.getComputedStyle(current);
+      if (!style) return false;
+      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse")
+        return false;
+      if (current instanceof HTMLElement && current.hidden) return false;
+      if (current.getAttribute("aria-hidden") === "true") return false;
+      if (Number(style.opacity) === 0) return false;
+      const parentNode: Node | null = current.parentNode;
+      current = current.parentElement ?? (parentNode instanceof ShadowRoot ? parentNode.host : null);
+    }
+    const rect = node.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return false;
+    const doc = node.ownerDocument.documentElement;
+    const width = Math.max(doc.scrollWidth, doc.clientWidth);
+    const height = Math.max(doc.scrollHeight, doc.clientHeight);
+    if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= width || rect.top >= height) return false;
+    return true;
+  };
+  const parts: string[] = [];
+  const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    const parent = node.parentElement;
+    if (parent && shown(parent)) parts.push(node.textContent ?? "");
+    node = walker.nextNode();
+  }
+  return parts.join(" ").replace(/\s+/g, " ").trim();
 }
 
 export function alertTexts(): string[] {
@@ -175,7 +221,7 @@ export function alertTexts(): string[] {
   const texts: string[] = [];
   for (const el of document.querySelectorAll("[role=alert], [role=status]")) {
     if (!(el instanceof HTMLElement) || !shown(el)) continue;
-    const text = el.innerText.replace(/\s+/g, " ").trim();
+    const text = visibleAlertText(el);
     if (text) texts.push(text);
   }
   return texts;
