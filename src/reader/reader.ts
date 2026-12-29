@@ -96,9 +96,25 @@ export class Reader {
   }
 
   private assertAllowed(url: string): void {
+    this.assertHttpScheme(url);
     const verdict = this.checkUrl(url);
     if (verdict.effect === "deny") {
       throw new Error(`Refused ${this.publicUrl(url)}: ${verdict.reason}. Choose a URL the rules allow.`);
+    }
+  }
+
+  private assertHttpScheme(url: string): void {
+    let protocol: string;
+    try {
+      protocol = new URL(url).protocol;
+    } catch {
+      return;
+    }
+    if (protocol !== "http:" && protocol !== "https:") {
+      const scheme = protocol.endsWith(":") ? protocol.slice(0, -1) : protocol;
+      throw new Error(
+        `Refused ${scheme} URL: only http and https URLs can be read. Use an http or https URL.`,
+      );
     }
   }
 
@@ -202,7 +218,8 @@ export class Reader {
 
   private isExecutableScript(script: Element): boolean {
     const type = (script.getAttribute("type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-    return JAVASCRIPT_TYPES.has(type);
+    if (!JAVASCRIPT_TYPES.has(type)) return false;
+    return !script.textContent.includes("self.__next_f");
   }
 
   private needsBrowser(visible: string, scripts: { chars: number; external: number }): boolean {
