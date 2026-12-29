@@ -6,6 +6,15 @@ import type { Egress, Policy, ReadResult } from "../contracts.ts";
 const ACCEPT = "text/markdown, text/html;q=0.9";
 const MAX_REDIRECTS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const EXTERNAL_SCRIPT_TEXT_FLOOR = 200;
+const JAVASCRIPT_TYPES = new Set([
+  "",
+  "module",
+  "text/javascript",
+  "application/javascript",
+  "text/ecmascript",
+  "application/ecmascript",
+]);
 
 interface Fetched {
   url: string;
@@ -70,22 +79,36 @@ export class Reader {
       }
       if (hop === MAX_REDIRECTS) {
         throw new Error(
-          `Too many redirects from ${start}. Open the URL in the browser or try a different link.`,
+          `Too many redirects from ${this.publicUrl(start)}. Open the URL in the browser or try a different link.`,
         );
       }
       const location = response.headers.get("location");
       if (location === null || location === "") {
-        throw new Error(`Redirect from ${current} had no Location. Open the URL in the browser.`);
+        throw new Error(
+          `Redirect from ${this.publicUrl(current)} had no Location. Open the URL in the browser.`,
+        );
       }
       current = new URL(location, current).href;
     }
-    throw new Error(`Too many redirects from ${start}. Open the URL in the browser or try a different link.`);
+    throw new Error(
+      `Too many redirects from ${this.publicUrl(start)}. Open the URL in the browser or try a different link.`,
+    );
   }
 
   private assertAllowed(url: string): void {
     const verdict = this.checkUrl(url);
     if (verdict.effect === "deny") {
-      throw new Error(`Refused ${url}: ${verdict.reason}. Choose a URL the rules allow.`);
+      throw new Error(`Refused ${this.publicUrl(url)}: ${verdict.reason}. Choose a URL the rules allow.`);
+    }
+  }
+
+  private publicUrl(url: string): string {
+    try {
+      const parsed = new URL(url);
+      return `${parsed.origin}${parsed.pathname}`;
+    } catch {
+      const withoutHash = url.split("#")[0] ?? url;
+      return withoutHash.split("?")[0] ?? withoutHash;
     }
   }
 
@@ -150,7 +173,6 @@ export class Reader {
     }
 
     const title = document.title.trim() || url;
-    const bodyText = visible;
     const clone = document.cloneNode(true);
     if (!(clone instanceof dom.window.Document)) {
       return { ok: false, reason: "The HTML could not be cloned. Open this URL in the browser." };
@@ -158,7 +180,7 @@ export class Reader {
     const article = new Readability(clone, { charThreshold: 80 }).parse();
     const extracted = article?.content?.trim() ?? "";
     const extractedText = article?.textContent?.replace(/\s+/g, " ").trim() ?? "";
-    const useBody = extracted === "" || extractedText.length < bodyText.length * 0.5;
+    const useBody = extracted === "" || extractedText.length < visible.length * 0.5;
     const source = useBody ? document.body.innerHTML : extracted;
     const content = this.toMarkdown(source).trim();
     if (content === "") {
@@ -171,15 +193,22 @@ export class Reader {
     let chars = 0;
     let external = 0;
     for (const script of document.querySelectorAll("script")) {
+      if (!this.isExecutableScript(script)) continue;
       chars += script.textContent.length;
       if (script.hasAttribute("src")) external += 1;
     }
     return { chars, external };
   }
 
+  private isExecutableScript(script: Element): boolean {
+    const type = (script.getAttribute("type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    return JAVASCRIPT_TYPES.has(type);
+  }
+
   private needsBrowser(visible: string, scripts: { chars: number; external: number }): boolean {
     if (scripts.chars === 0 && scripts.external === 0) return false;
-    return visible.length < scripts.chars + scripts.external * 1000;
+    if (scripts.chars > 0) return visible.length < scripts.chars;
+    return visible.length < EXTERNAL_SCRIPT_TEXT_FLOOR;
   }
 
   private stripHidden(document: Document, view: DOMWindow): void {
@@ -332,8 +361,7 @@ export class Reader {
       if (type !== "" && type !== "text/plain" && !this.isMarkdown(type)) return undefined;
       const text = fetched.body.trim();
       return text === "" ? undefined : text;
-    } catch (error) {
-      if (error instanceof Error && error.message.startsWith("Refused ")) throw error;
+    } catch {
       return undefined;
     }
   }
