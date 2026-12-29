@@ -50,6 +50,16 @@ function checkUrl(): Policy["checkUrl"] {
   return checkUrlAllow;
 }
 
+function htmlEgress(html: string): Egress {
+  return {
+    proxyUrl: "http://127.0.0.1:9",
+    fetch() {
+      return Promise.resolve(new Response(html, { status: 200, headers: { "content-type": "text/html" } }));
+    },
+    close: () => Promise.resolve(),
+  };
+}
+
 test("article returns its body as tier http, without navigation, ads or script text", async () => {
   const egress = new FakeEgress();
   const result = await read(server.url("article"), egress, checkUrl());
@@ -94,6 +104,24 @@ test("spa returns ok: false", async () => {
   assert.equal(result.ok, false);
   assert.ok(!result.ok);
   assert.ok(result.reason.length > 0);
+});
+
+test("an app that only loads an external script returns ok: false", async () => {
+  const html =
+    '<!doctype html><html><head><title>App</title></head><body><div id="root">Loading...</div><script src="/bundle.js"></script></body></html>';
+  const result = await read("http://example.test/app", htmlEgress(html), checkUrl());
+  assert.equal(result.ok, false);
+  assert.ok(!result.ok);
+  assert.match(result.reason, /script/i);
+});
+
+test("a cookie notice does not hide a script-heavy app", async () => {
+  const notice =
+    "We use cookies and similar technologies to improve this site. By continuing to browse you agree to our cookie policy, privacy notice and terms of use.";
+  const html = `<!doctype html><html><head><title>App</title></head><body><p>${notice}</p><script>${"x".repeat(5000)}</script></body></html>`;
+  const result = await read("http://example.test/app-notice", htmlEgress(html), checkUrl());
+  assert.equal(result.ok, false);
+  assert.ok(!result.ok);
 });
 
 test("spa detection still sees scripts whose end tag has trailing space", async () => {
@@ -147,6 +175,48 @@ test("a redirect to a denied URL is refused before it is requested", async () =>
     egress.requested.some((url) => url.includes("169.254.169.254")),
     false,
   );
+});
+
+test("links inside table cells survive conversion", async () => {
+  const html =
+    '<!doctype html><html><head><title>Harbours</title></head><body><table><thead><tr><th>Harbour</th></tr></thead><tbody><tr><td><a href="/h1">Port Example</a></td></tr></tbody></table><p>These harbour names are listed with enough surrounding text to extract.</p></body></html>';
+  const result = await read("http://example.test/table-links", htmlEgress(html), checkUrl());
+  assert.equal(result.ok, true);
+  assert.ok(result.ok);
+  assert.equal(result.content.includes("[Port Example](http://example.test/h1)"), true);
+});
+
+test("a denied markdown alternate is skipped and the HTML is extracted", async () => {
+  const html =
+    '<!doctype html><html><head><title>Notes</title><link rel="alternate" type="text/markdown" href="http://denied.example/notes.md"></head><body><article><h1>Readable notes</h1><p>This page has enough visible article text to extract without a browser at all.</p></article></body></html>';
+  const requested: string[] = [];
+  const egress: Egress = {
+    proxyUrl: "http://127.0.0.1:9",
+    fetch(url) {
+      requested.push(url);
+      return Promise.resolve(new Response(html, { status: 200, headers: { "content-type": "text/html" } }));
+    },
+    close: () => Promise.resolve(),
+  };
+  const result = await read("http://example.test/notes", egress, checkUrl());
+  assert.equal(result.ok, true);
+  assert.ok(result.ok);
+  assert.equal(result.tier, "http");
+  assert.match(result.content, /enough visible article text/);
+  assert.equal(
+    requested.some((url) => url.includes("denied.example")),
+    false,
+  );
+});
+
+test("a malformed markdown alternate is ignored and the HTML is extracted", async () => {
+  const html =
+    '<!doctype html><html><head><title>Notes</title><link rel="alternate" type="text/markdown" href="http://[bad"></head><body><article><h1>Readable notes</h1><p>This page has enough visible article text to extract without a browser at all.</p></article></body></html>';
+  const result = await read("http://example.test/notes-bad", htmlEgress(html), checkUrl());
+  assert.equal(result.ok, true);
+  assert.ok(result.ok);
+  assert.equal(result.tier, "http");
+  assert.match(result.content, /enough visible article text/);
 });
 
 test("tables and code blocks survive conversion", async () => {

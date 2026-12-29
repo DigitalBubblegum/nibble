@@ -45,10 +45,8 @@ export class Reader {
 
     const alternate = this.markdownAlternate(page.body, page.url);
     if (alternate !== undefined) {
-      const markdown = await this.fetchChecked(alternate, ACCEPT);
-      if (markdown.response.ok && this.isMarkdown(this.mediaType(markdown.response))) {
-        return this.agentResult(markdown, markdown.body);
-      }
+      const markdown = await this.fetchAlternate(alternate);
+      if (markdown !== undefined) return this.agentResult(markdown, markdown.body);
     }
 
     const extracted = this.fromHtml(page.body, page.url);
@@ -125,7 +123,11 @@ export class Reader {
       const type = (link.getAttribute("type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
       const href = link.getAttribute("href");
       if (rel.split(/\s+/).includes("alternate") && type === "text/markdown" && href) {
-        return new URL(href, base).href;
+        try {
+          return new URL(href, base).href;
+        } catch {
+          return undefined;
+        }
       }
     }
     return undefined;
@@ -134,13 +136,14 @@ export class Reader {
   private fromHtml(html: string, url: string): ReadResult {
     const dom = new JSDOM(html, { url });
     const { document } = dom.window;
-    const scriptChars = this.scriptLength(document);
+    const scripts = this.scriptStats(document);
+    // getComputedStyle on every node is thorough for hidden text, and slower on large pages.
     this.stripHidden(document, dom.window);
     this.stripNoise(document);
     this.absolutize(document, url);
 
     const visible = this.visibleText(document.body);
-    if (this.needsBrowser(visible, scriptChars)) {
+    if (this.needsBrowser(visible, scripts)) {
       return {
         ok: false,
         reason: "The page has little text relative to its scripts. Open this URL in the browser.",
@@ -165,17 +168,25 @@ export class Reader {
     return { ok: true, tier: "http", url, title: article?.title?.trim() || title, content };
   }
 
-  private scriptLength(document: Document): number {
-    let total = 0;
-    for (const script of document.querySelectorAll("script")) {
-      total += script.textContent.length;
+  private scriptStats(document: Document): { count: number; chars: number; external: number } {
+    let chars = 0;
+    let external = 0;
+    const scripts = document.querySelectorAll("script");
+    for (const script of scripts) {
+      chars += script.textContent.length;
+      if (script.hasAttribute("src")) external += 1;
     }
-    return total;
+    return { count: scripts.length, chars, external };
   }
 
-  private needsBrowser(visible: string, scriptChars: number): boolean {
-    if (visible.length >= 140) return false;
-    return scriptChars > 0 && visible.length < scriptChars;
+  private needsBrowser(
+    visible: string,
+    scripts: { count: number; chars: number; external: number },
+  ): boolean {
+    if (scripts.count === 0) return false;
+    // External bundles have unknown size, so treat each as a large script.
+    const scriptWeight = scripts.chars + scripts.external * 1000;
+    return visible.length < scriptWeight;
   }
 
   private stripHidden(document: Document, view: DOMWindow): void {
@@ -288,10 +299,27 @@ export class Reader {
     const cells: string[] = [];
     for (const child of row.childNodes) {
       if (child.nodeName === "TD" || child.nodeName === "TH") {
-        cells.push((child.textContent ?? "").replace(/\s+/g, " ").trim().replaceAll("|", "\\|"));
+        cells.push(this.cellMarkdown(child));
       }
     }
     return cells;
+  }
+
+  private cellMarkdown(cell: Node): string {
+    const html =
+      "innerHTML" in cell && typeof cell.innerHTML === "string" ? cell.innerHTML : (cell.textContent ?? "");
+    return this.toMarkdown(html).replace(/\s+/g, " ").trim().replaceAll("|", "\\|");
+  }
+
+  private async fetchAlternate(url: string): Promise<Fetched | undefined> {
+    if (this.checkUrl(url).effect === "deny") return undefined;
+    try {
+      const markdown = await this.fetchChecked(url, ACCEPT);
+      if (markdown.response.ok && this.isMarkdown(this.mediaType(markdown.response))) return markdown;
+      return undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   private isSiteRoot(url: string): boolean {
