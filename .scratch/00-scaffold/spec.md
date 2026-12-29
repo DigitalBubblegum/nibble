@@ -27,7 +27,9 @@ Original pages, not copies of real sites, with invented data:
 5. `framed-form`: a form inside an iframe, with part of it in shadow DOM.
 6. `multi-step`: Next, Back and a final Submit.
 7. `hostile`: hidden instructions, misleading labels, a redirect to a private address.
-8. `blocked`: a mock CAPTCHA, login wall and bot wall.
+8. `blocked-captcha`, `blocked-login`, `blocked-bot-wall`: one page for each kind of block.
+9. `listing`: a page that is only links.
+10. `alternate` and `/notes`: a markdown alternate link, and markdown by content negotiation.
 
 ## Acceptance
 

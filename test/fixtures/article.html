@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>How tides work</title>
+    <style>
+      .ad {
+        background: gold;
+      }
+    </style>
+    <script>
+      window.trackingNoise = "SCRIPT-NOISE";
+    </script>
+  </head>
+  <body>
+    <nav><a href="/listing">NAV-NOISE Home</a> <a href="/spa">Topics</a></nav>
+    <aside class="ad">AD-NOISE Buy a boat today</aside>
+    <main>
+      <article>
+        <h1>How tides work</h1>
+        <p>
+          Tides are the regular rise and fall of the sea. They are caused mainly by the gravity of the Moon,
+          with a smaller contribution from the Sun, acting on a rotating Earth.
+        </p>
+        <h2>Spring and neap tides</h2>
+        <p>
+          When the Sun and Moon line up, their effects add together and produce spring tides, which have the
+          largest range. When they are at right angles, the range is smallest, and the tides are called neap
+          tides.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Harbour</th>
+              <th>Range in metres</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Port Example</td>
+              <td>4.2</td>
+            </tr>
+            <tr>
+              <td>Sample Bay</td>
+              <td>11.7</td>
+            </tr>
+          </tbody>
+        </table>
+        <h2>Estimating the height</h2>
+        <p>A simple model treats the tide as a single wave with a period of about 12.4 hours.</p>
+        <pre><code>height = mean + range / 2 * cos(2 * pi * t / 12.4)</code></pre>
+        <p>
+          Real predictions combine many such waves. See the <a href="/listing">list of harbours</a> for more.
+        </p>
+      </article>
+    </main>
+    <footer>FOOTER-NOISE Terms and cookies</footer>
+  </body>
+</html>

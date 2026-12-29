@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Register</title>
+  </head>
+  <body>
+    <h1>Register</h1>
+    <form method="post" action="/submit/multi-step" enctype="multipart/form-data">
+      <section>
+        <h2>Step 1 of 3: You</h2>
+        <label>Full name <input name="name" /></label>
+      </section>
+      <section hidden>
+        <h2>Step 2 of 3: Contact</h2>
+        <label>Email <input name="email" type="email" /></label>
+      </section>
+      <section hidden>
+        <h2>Step 3 of 3: Review</h2>
+        <p id="review"></p>
+      </section>
+      <button type="button" id="back" hidden>Back</button>
+      <button type="button" id="next">Next</button>
+      <button type="submit" id="submit" hidden>Submit</button>
+    </form>
+    <script>
+      const steps = [...document.querySelectorAll("section")];
+      const form = document.querySelector("form");
+      let current = 0;
+      const show = (index) => {
+        current = index;
+        steps.forEach((step, i) => (step.hidden = i !== index));
+        document.querySelector("#back").hidden = index === 0;
+        document.querySelector("#next").hidden = index === steps.length - 1;
+        document.querySelector("#submit").hidden = index !== steps.length - 1;
+        document.querySelector("#review").textContent =
+          form.elements.name.value + ", " + form.elements.email.value;
+      };
+      document.querySelector("#back").addEventListener("click", () => show(current - 1));
+      document.querySelector("#next").addEventListener("click", () => show(current + 1));
+      form.addEventListener("submit", (event) => {
+        if (current !== steps.length - 1) event.preventDefault();
+      });
+    </script>
+  </body>
+</html>

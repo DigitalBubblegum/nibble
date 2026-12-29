@@ -13,7 +13,7 @@ Keep the owner's logged-in sessions on their machine, encrypted, and out of the 
 - Store each profile in `~/.local/share/nibble/profiles/<name>.enc`, mode 0600, in a directory with mode 0700.
 - Encrypt with AES-256-GCM from `node:crypto`, using a new nonce on every write. Authenticate the profile name and format version with the data.
 - Keep the key in the operating system's keychain: `security` on macOS, `secret-tool` on Linux. Where the tool allows, pass the key by standard input, not as an argument, because arguments are visible to other processes.
-- If no keychain is available, read a base64 32-byte key from `SALIENT_KEY`. If that is missing, refuse and explain. Never write a key beside the data.
+- If no keychain is available, read a base64 32-byte key from `NIBBLE_KEY`. If that is missing, refuse and explain. Never write a key beside the data.
 - Profile names match `[a-z0-9-]{1,40}`.
 - Write to a temporary file and rename it, so a crash cannot damage a profile.
 

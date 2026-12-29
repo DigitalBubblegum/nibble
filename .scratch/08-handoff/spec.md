@@ -31,7 +31,7 @@ Server-side state may not survive reopening. That is a known limit; report it, d
 
 ## Acceptance
 
-- Each block in `blocked` is detected, and no other fixture triggers detection.
+- Each `blocked-*` fixture is detected, and no other fixture triggers detection.
 - The alarm repeats, stops when told and stops after its limit, tested with a fake player and clock.
 - A message containing shell characters is passed through unchanged and runs nothing.
 - Taking over `job-form` restores every field and makes no submission.

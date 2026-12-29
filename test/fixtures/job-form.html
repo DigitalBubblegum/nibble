@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Apply: Backend Engineer</title>
+    <style>
+      .upload input {
+        position: absolute;
+        opacity: 0;
+        width: 1px;
+        height: 1px;
+      }
+      .upload span {
+        border: 1px solid;
+        padding: 4px;
+      }
+      [role="listbox"] {
+        border: 1px solid;
+        max-width: 20em;
+      }
+      [hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Apply: Backend Engineer</h1>
+    <p>Remote role on the payments team. Four years of experience required.</p>
+    <form method="post" action="/submit/job-form" enctype="multipart/form-data">
+      <h2>About you</h2>
+      <label>First name <input name="first_name" required /></label>
+      <label>Last name <input name="last_name" required /></label>
+      <label>Email <input name="email" type="email" required /></label>
+      <label class="upload"
+        ><span>Resume</span><input name="resume" type="file" accept=".pdf,.docx" required
+      /></label>
+      <div class="combo" data-name="country" data-source="/api/countries">
+        <label id="country-label" for="country">Country</label>
+        <input
+          id="country"
+          role="combobox"
+          aria-expanded="false"
+          aria-controls="country-list"
+          autocomplete="off"
+          aria-required="true"
+        />
+        <ul id="country-list" role="listbox" aria-labelledby="country-label" hidden></ul>
+        <input type="hidden" name="country" />
+      </div>
+      <div id="province-slot"></div>
+      <h2>Questions</h2>
+      <div class="combo" data-name="school" data-source="/api/schools">
+        <label id="school-label" for="school">School</label>
+        <input
+          id="school"
+          role="combobox"
+          aria-expanded="false"
+          aria-controls="school-list"
+          autocomplete="off"
+        />
+        <ul id="school-list" role="listbox" aria-labelledby="school-label" hidden></ul>
+        <input type="hidden" name="school" />
+      </div>
+      <fieldset>
+        <legend>Do you need visa sponsorship?</legend>
+        <label><input type="radio" name="sponsorship" value="yes" required /> Yes</label>
+        <label><input type="radio" name="sponsorship" value="no" /> No</label>
+      </fieldset>
+      <label>Why do you want to work here? <textarea name="why" required></textarea></label>
+      <label>Salary expectation <input name="salary" inputmode="numeric" /></label>
+      <button type="submit">Submit application</button>
+    </form>
+    <!-- An invisible CAPTCHA that challenges nobody. It must not count as a block. -->
+    <iframe src="/recaptcha/api2/anchor?size=invisible" title="reCAPTCHA" style="display: none"></iframe>
+    <script>
+      for (const combo of document.querySelectorAll(".combo")) {
+        const input = combo.querySelector("[role=combobox]");
+        const list = combo.querySelector("[role=listbox]");
+        const hidden = combo.querySelector("[type=hidden]");
+        let latest = 0;
+        const close = () => {
+          list.hidden = true;
+          input.setAttribute("aria-expanded", "false");
+        };
+        const open = async () => {
+          const request = ++latest;
+          const response = await fetch(combo.dataset.source + "?q=" + encodeURIComponent(input.value));
+          const names = await response.json();
+          if (request !== latest) return;
+          list.replaceChildren(
+            ...names.map((name) => {
+              const option = document.createElement("li");
+              option.role = "option";
+              option.textContent = name;
+              option.addEventListener("mousedown", (event) => event.preventDefault());
+              option.addEventListener("click", () => {
+                latest++;
+                input.value = hidden.value = name;
+                close();
+                if (hidden.name === "country") showProvince(name);
+              });
+              return option;
+            }),
+          );
+          list.hidden = false;
+          input.setAttribute("aria-expanded", "true");
+        };
+        input.addEventListener("focus", open);
+        input.addEventListener("click", open);
+        input.addEventListener("input", () => {
+          hidden.value = "";
+          open();
+        });
+        input.addEventListener("blur", () => {
+          latest++;
+          input.value = hidden.value;
+          close();
+        });
+      }
+      async function showProvince(country) {
+        const slot = document.querySelector("#province-slot");
+        slot.replaceChildren();
+        if (country !== "Canada") return;
+        const names = await (await fetch("/api/provinces")).json();
+        slot.innerHTML =
+          '<label>Province <select name="province" required><option value="">Choose one</option></select></label>';
+        slot.querySelector("select").append(...names.map((name) => new Option(name, name)));
+      }
+      document.querySelector("form").addEventListener("submit", (event) => {
+        if (!document.querySelector("[name=country]").value) event.preventDefault();
+      });
+    </script>
+  </body>
+</html>
