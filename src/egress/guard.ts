@@ -109,11 +109,12 @@ export class Guard implements Egress {
     init?: { headers?: Record<string, string>; signal?: AbortSignal },
   ): Promise<Response> {
     const parsed = Guard.#parseHttpUrl(url);
-    const hostname = Addresses.strip(parsed.hostname);
     const port = Guard.#port(parsed);
     const timeout = AbortSignal.timeout(TIMEOUT_MS);
     const signal = init?.signal === undefined ? timeout : AbortSignal.any([init.signal, timeout]);
+    let hostname = Addresses.strip(parsed.hostname);
     try {
+      hostname = Guard.#normalizeHost(parsed.hostname);
       const pinned = await Guard.#untilAbort(this.pin(hostname, port), signal);
       return await Guard.#request(parsed, pinned, init?.headers, signal);
     } catch (error) {
@@ -134,7 +135,11 @@ export class Guard implements Egress {
   }
 
   static #normalizeHost(hostname: string): string {
-    return Addresses.strip(hostname).replace(/\.$/, "").toLowerCase();
+    const host = Addresses.strip(hostname).replace(/\.+$/u, "").toLowerCase();
+    if (host === "") {
+      throw new Error("Refused host: invalid hostname. Pass a valid host.");
+    }
+    return host;
   }
 
   static #parseHttpUrl(url: string): URL {

@@ -587,6 +587,127 @@ test("an authenticated CONNECT refuses a private address without connecting", as
   }
 });
 
+test("normalise trailing dots before domain rules on fetch", async () => {
+  let hits = 0;
+  const target = await listen((_request, response) => {
+    hits += 1;
+    response.writeHead(200).end("reached");
+  });
+  const port = String(target.port);
+  const allowed = [
+    `example.com:${port}`,
+    `example.com.:${port}`,
+    `example.com..:${port}`,
+    `sub.example.com:${port}`,
+    `sub.example.com.:${port}`,
+    `sub.example.com..:${port}`,
+  ];
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const egress = await startEgressWithLookup(
+    { denyDomains: ["example.com"], allowPrivateHosts: allowed },
+    lookup,
+  );
+  try {
+    for (const host of [`example.com..:${port}`, `sub.example.com..:${port}`]) {
+      const message = await refused(egress, `http://${host}/`);
+      assert.match(message, /denyDomains/);
+      assert.doesNotMatch(message, /Request to .* failed/);
+    }
+    assert.equal(hits, 0);
+  } finally {
+    await egress.close();
+    await target.close();
+  }
+});
+
+test("normalise trailing dots before domain rules on the HTTP proxy", async () => {
+  let hits = 0;
+  const target = await listen((_request, response) => {
+    hits += 1;
+    response.writeHead(200).end("reached");
+  });
+  const port = String(target.port);
+  const allowed = [
+    `example.com:${port}`,
+    `example.com.:${port}`,
+    `example.com..:${port}`,
+    `sub.example.com:${port}`,
+    `sub.example.com.:${port}`,
+    `sub.example.com..:${port}`,
+  ];
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const egress = await startEgressWithLookup(
+    { denyDomains: ["example.com"], allowPrivateHosts: allowed },
+    lookup,
+  );
+  try {
+    for (const host of [`example.com..:${port}`, `sub.example.com..:${port}`]) {
+      const result = await proxyRequest(egress.proxyUrl, `http://${host}/`, {
+        "Proxy-Authorization": proxyAuth(egress.proxyUrl),
+      });
+      assert.equal(result.status, 403);
+      assert.match(result.body, /denyDomains/);
+    }
+    assert.equal(hits, 0);
+  } finally {
+    await egress.close();
+    await target.close();
+  }
+});
+
+test("normalise trailing dots before domain rules on CONNECT", async () => {
+  let hits = 0;
+  const target = await listen((_request, response) => {
+    hits += 1;
+    response.writeHead(200).end("reached");
+  });
+  const port = String(target.port);
+  const allowed = [
+    `example.com:${port}`,
+    `example.com.:${port}`,
+    `example.com..:${port}`,
+    `sub.example.com:${port}`,
+    `sub.example.com.:${port}`,
+    `sub.example.com..:${port}`,
+  ];
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const egress = await startEgressWithLookup(
+    { denyDomains: ["example.com"], allowPrivateHosts: allowed },
+    lookup,
+  );
+  try {
+    for (const host of [`example.com..:${port}`, `sub.example.com..:${port}`]) {
+      const tunnel = await connectThroughProxy(egress.proxyUrl, host, {
+        "Proxy-Authorization": proxyAuth(egress.proxyUrl),
+      });
+      assert.equal(tunnel.status, 403);
+      tunnel.socket.destroy();
+    }
+    assert.equal(hits, 0);
+  } finally {
+    await egress.close();
+    await target.close();
+  }
+});
+
+test("a denied host with a trailing dot names the denyDomains rule", async () => {
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const port = fixture.host.split(":")[1];
+  const host = `example.com.:${String(port)}`;
+  const egress = await startEgressWithLookup(
+    { denyDomains: ["example.com"], allowPrivateHosts: [host, `example.com:${String(port)}`] },
+    lookup,
+  );
+  try {
+    const message = await refused(egress, `http://${host}/article`);
+    assert.match(message, /example\.com/);
+    assert.match(message, /denyDomains/);
+    assert.doesNotMatch(message, /Request to .* failed/);
+  } finally {
+    await egress.close();
+  }
+});
+
 test("proxy CONNECT with the credential reaches an exempted fixture host", async () => {
   const egress = await startEgress({ denyDomains: [], allowPrivateHosts: [fixture.host] });
   try {
