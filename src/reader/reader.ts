@@ -207,8 +207,7 @@ export class Reader {
 
   private needsBrowser(visible: string, scripts: { chars: number; external: number }): boolean {
     if (scripts.chars === 0 && scripts.external === 0) return false;
-    if (scripts.chars > 0) return visible.length < scripts.chars;
-    return visible.length < EXTERNAL_SCRIPT_TEXT_FLOOR;
+    return visible.length < Math.max(scripts.chars, scripts.external > 0 ? EXTERNAL_SCRIPT_TEXT_FLOOR : 0);
   }
 
   private stripHidden(document: Document, view: DOMWindow): void {
