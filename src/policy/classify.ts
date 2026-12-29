@@ -3,13 +3,204 @@ import type { Action, ActionClass, PageElement, PageState } from "../contracts.t
 const IRREVERSIBLE_LABEL =
   /\b(submit(?:ting)?|apply(?:ing)?|pay(?:ing)?|buy(?:ing)?|send(?:ing)?|publish(?:ing)?|delet(?:e|ing)|confirm(?:ing)?)\b/i;
 const SAFE_SUBMIT = /^(next|continue|search|filter|back)$/i;
+const MODIFIERS = new Set(["shift", "control", "alt", "meta", "controlormeta"]);
+const ENTER_KEYS = new Set(["enter", "numpadenter", "\n", "\r"]);
+const SPACE_KEYS = new Set(["space", " "]);
+const KNOWN_KEYS = new Set([
+  "escape",
+  "f1",
+  "f2",
+  "f3",
+  "f4",
+  "f5",
+  "f6",
+  "f7",
+  "f8",
+  "f9",
+  "f10",
+  "f11",
+  "f12",
+  "backquote",
+  "`",
+  "~",
+  "digit1",
+  "digit2",
+  "digit3",
+  "digit4",
+  "digit5",
+  "digit6",
+  "digit7",
+  "digit8",
+  "digit9",
+  "digit0",
+  "1",
+  "2",
+  "3",
+  "4",
+  "5",
+  "6",
+  "7",
+  "8",
+  "9",
+  "0",
+  "!",
+  "@",
+  "#",
+  "$",
+  "%",
+  "^",
+  "&",
+  "*",
+  "(",
+  ")",
+  "minus",
+  "-",
+  "_",
+  "equal",
+  "=",
+  "backslash",
+  "\\",
+  "|",
+  "backspace",
+  "tab",
+  "keyq",
+  "keyw",
+  "keye",
+  "keyr",
+  "keyt",
+  "keyy",
+  "keyu",
+  "keyi",
+  "keyo",
+  "keyp",
+  "q",
+  "w",
+  "e",
+  "r",
+  "t",
+  "y",
+  "u",
+  "i",
+  "o",
+  "p",
+  "bracketleft",
+  "[",
+  "{",
+  "bracketright",
+  "]",
+  "}",
+  "capslock",
+  "keya",
+  "keys",
+  "keyd",
+  "keyf",
+  "keyg",
+  "keyh",
+  "keyj",
+  "keyk",
+  "keyl",
+  "a",
+  "s",
+  "d",
+  "f",
+  "g",
+  "h",
+  "j",
+  "k",
+  "l",
+  "semicolon",
+  ";",
+  ":",
+  "quote",
+  "'",
+  '"',
+  "enter",
+  "shiftleft",
+  "shiftright",
+  "shift",
+  "keyz",
+  "keyx",
+  "keyc",
+  "keyv",
+  "keyb",
+  "keyn",
+  "keym",
+  "z",
+  "x",
+  "c",
+  "v",
+  "b",
+  "n",
+  "m",
+  "comma",
+  ",",
+  "<",
+  "period",
+  ".",
+  ">",
+  "slash",
+  "/",
+  "?",
+  "controlleft",
+  "controlright",
+  "control",
+  "metaleft",
+  "metaright",
+  "meta",
+  "altleft",
+  "altright",
+  "alt",
+  "space",
+  " ",
+  "altgraph",
+  "contextmenu",
+  "printscreen",
+  "scrolllock",
+  "pause",
+  "pageup",
+  "pagedown",
+  "insert",
+  "delete",
+  "home",
+  "end",
+  "arrowleft",
+  "arrowup",
+  "arrowright",
+  "arrowdown",
+  "audiovolumemute",
+  "audiovolumedown",
+  "audiovolumeup",
+  "mediatracknext",
+  "mediatrackprevious",
+  "mediaplaypause",
+  "numlock",
+  "numpaddivide",
+  "numpadmultiply",
+  "numpadsubtract",
+  "numpad7",
+  "numpad8",
+  "numpad9",
+  "numpad4",
+  "numpad5",
+  "numpad6",
+  "numpadadd",
+  "+",
+  "numpad1",
+  "numpad2",
+  "numpad3",
+  "numpad0",
+  "numpaddecimal",
+  "numpadenter",
+  "\n",
+  "\r",
+]);
 
 export class Classifier {
   element(state: PageState, ref: string): PageElement | undefined {
     return state.elements.find((item) => item.ref === ref);
   }
 
-  classOf(action: Action, state: PageState): ActionClass | "missing" {
+  classOf(action: Action, state: PageState): ActionClass | "missing" | "unknown" {
     switch (action.kind) {
       case "goto":
         return "navigate";
@@ -44,8 +235,9 @@ export class Classifier {
     return "click";
   }
 
-  pressClass(target: PageElement, key: string): ActionClass {
+  pressClass(target: PageElement, key: string): ActionClass | "unknown" {
     const pressed = this.normalizeKey(key);
+    if (pressed === undefined) return "unknown";
     if (this.isButton(target) && (pressed === "enter" || pressed === "space")) {
       return this.clickClass(target);
     }
@@ -56,14 +248,32 @@ export class Classifier {
     return "irreversible";
   }
 
-  normalizeKey(key: string): string {
-    if (key === " " || key.endsWith("+ ")) return "space";
-    const parts = key.split("+");
-    const last = parts[parts.length - 1] ?? "";
-    const base = last === " " ? "space" : last.trim().toLowerCase();
-    if (base === "enter" || base === "numpadenter" || base === "return") return "enter";
-    if (base === "space" || base === "spacebar") return "space";
-    return base;
+  normalizeKey(key: string): "enter" | "space" | "other" | undefined {
+    const tokens = this.splitKey(key);
+    const base = tokens[tokens.length - 1];
+    if (base === undefined) return undefined;
+    for (const modifier of tokens.slice(0, -1)) {
+      if (!MODIFIERS.has(modifier.toLowerCase())) return undefined;
+    }
+    if (ENTER_KEYS.has(base) || ENTER_KEYS.has(base.toLowerCase())) return "enter";
+    if (SPACE_KEYS.has(base) || SPACE_KEYS.has(base.toLowerCase())) return "space";
+    if (KNOWN_KEYS.has(base) || KNOWN_KEYS.has(base.toLowerCase())) return "other";
+    return undefined;
+  }
+
+  splitKey(key: string): string[] {
+    const tokens: string[] = [];
+    let building = "";
+    for (const char of key) {
+      if (char === "+" && building !== "") {
+        tokens.push(building);
+        building = "";
+      } else {
+        building += char;
+      }
+    }
+    tokens.push(building);
+    return tokens;
   }
 
   isButton(target: PageElement): boolean {

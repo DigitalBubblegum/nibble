@@ -262,6 +262,60 @@ test("table test covers every rule including Enter in a normal text field", asyn
       effect: "ask",
     },
     {
+      name: "key aliases classify like their canonical keys on a text field",
+      action: { kind: "press", ref: "e1", key: "\n" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "modified key aliases classify like their canonical keys on a text field",
+      action: { kind: "press", ref: "e1", key: "Shift+\n" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "further key aliases classify like their canonical keys on a text field",
+      action: { kind: "press", ref: "e1", key: "\r" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "further modified key aliases classify like their canonical keys on a text field",
+      action: { kind: "press", ref: "e1", key: "Control+\r" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "key aliases classify like their canonical keys on a labelled button",
+      action: { kind: "press", ref: "e11", key: "\n" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "further key aliases classify like their canonical keys on a labelled button",
+      action: { kind: "press", ref: "e11", key: "\r" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "space aliases classify like Space on a submit button",
+      action: { kind: "press", ref: "e19", key: "Space" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "recognised non-submit keys stay input",
+      action: { kind: "press", ref: "e1", key: "Tab" },
+      class: "input",
+      effect: "allow",
+    },
+    {
+      name: "unrecognised keys are denied",
+      action: { kind: "press", ref: "e1", key: "NotARealKey" },
+      class: "irreversible",
+      effect: "deny",
+    },
+    {
       name: "upload inside a root uses the upload effect",
       action: { kind: "upload", ref: "e18", path: inside },
       class: "upload",
@@ -324,18 +378,23 @@ test("submit-capable key presses stay irreversible under dryRun", async () => {
     dryRun: true,
     actions: { irreversible: "allow" },
   });
-  const state = page([tableElements.name, tableElements.proceed]);
   const presses: Action[] = [
     { kind: "press", ref: "e1", key: "Shift+Enter" },
     { kind: "press", ref: "e1", key: "NumpadEnter" },
     { kind: "press", ref: "e1", key: "Control+Enter" },
+    { kind: "press", ref: "e1", key: "\n" },
+    { kind: "press", ref: "e1", key: "Shift+\n" },
+    { kind: "press", ref: "e1", key: "\r" },
+    { kind: "press", ref: "e1", key: "Control+\r" },
     { kind: "press", ref: "e19", key: " " },
     { kind: "press", ref: "e19", key: "Shift+Space" },
+    { kind: "press", ref: "e11", key: "\n" },
   ];
+  const dryState = page([tableElements.name, tableElements.proceed, tableElements.pay]);
   for (const action of presses) {
-    const verdict = await policy.checkAction(action, state);
-    assert.equal(verdict.class, "irreversible", action.kind === "press" ? action.key : action.kind);
-    assert.equal(verdict.effect, "deny", action.kind === "press" ? action.key : action.kind);
+    const verdict = await policy.checkAction(action, dryState);
+    assert.equal(verdict.class, "irreversible");
+    assert.equal(verdict.effect, "deny");
   }
 });
 

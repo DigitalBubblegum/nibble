@@ -43,6 +43,9 @@ export class PolicyEngine implements Policy {
     if (classified === "missing") {
       return this.verdict("deny", "click", "The target is not on the current page. Look again.");
     }
+    if (classified === "unknown") {
+      return this.verdict("deny", "irreversible", "This key is not recognised. Use a supported key.");
+    }
 
     if (action.kind === "upload") {
       const allowed = await this.uploadAllowed(action.path, this.rules.uploadRoots);
