@@ -120,3 +120,34 @@ if (root.classList.contains("play")) {
     { threshold: 0.4 },
   ).observe(stage);
 }
+
+/* Waitlist: without this, the form posts normally and Google shows its own confirmation. */
+
+const form = document.querySelector("#waitlist form");
+const status = document.querySelector("#waitlist-status");
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = form.querySelector("button");
+  if (button.disabled) return;
+  const answers = new FormData(form);
+  button.disabled = true;
+  status.textContent = "Sending…";
+  try {
+    if (answers.get("leave_empty")) throw new Error("trap field filled in");
+    answers.delete("leave_empty");
+    // Google does not let other sites read its reply, so this only fails if the request itself does.
+    await fetch(form.action, {
+      method: "POST",
+      mode: "no-cors",
+      body: new URLSearchParams(answers),
+      signal: AbortSignal.timeout(15_000),
+    });
+    form.hidden = true;
+    status.textContent = "Thanks, we've sent that through.";
+    status.focus();
+  } catch {
+    status.textContent = "That didn't send. Check your connection and try again.";
+  }
+  button.disabled = false;
+});
