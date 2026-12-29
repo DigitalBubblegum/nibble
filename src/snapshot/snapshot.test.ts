@@ -871,8 +871,10 @@ test("radios with the same name stay separate across forms and shadow roots", as
   assert.equal(radios.length, 4);
   const formRadios = radios.filter((element) => (element.options ?? []).includes("Home"));
   assert.equal(formRadios.length, 1);
-  assert.deepEqual(formRadios[0]?.options, ["Home", "Work"]);
-  assert.equal(formRadios[0]?.value, "Home");
+  const firstForm = formRadios[0];
+  assert.ok(firstForm);
+  assert.deepEqual(firstForm.options, ["Home", "Work"]);
+  assert.equal(firstForm.value, "Home");
   const secondForm = radios.find((element) => (element.options ?? []).includes("Work2"));
   assert.ok(secondForm);
   assert.deepEqual(secondForm.options, ["Home2", "Work2"]);

@@ -149,8 +149,8 @@ export function inspectElement(el: Element): {
   const legend = (legendNode?.querySelector("legend")?.textContent ?? "").replace(/\s+/g, " ").trim();
   const scopeOf = (node: Element): string => {
     const parts: string[] = [];
-    let current: Element | null = node;
-    while (current) {
+    let current = node;
+    for (;;) {
       const parent: Element | null = current.parentElement;
       const rootNode: Node = current.getRootNode();
       const host: Element | null = rootNode instanceof ShadowRoot ? rootNode.host : null;
@@ -192,7 +192,7 @@ export function inspectElement(el: Element): {
       if (target instanceof HTMLInputElement && target.type === "password") return "";
       return target.value;
     }
-    return (target.textContent ?? "").replace(/\s+/g, " ").trim();
+    return target.textContent.replace(/\s+/g, " ").trim();
   };
   const labelledBy = element.getAttribute("aria-labelledby");
   const safeName = labelledBy
