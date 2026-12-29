@@ -413,10 +413,13 @@ exit 1
   const original = (await readFile(store)).toString("utf8").trim();
   assert.equal(original.length > 0, true);
 
+  const errorLog = path.join(bin, "error-calls.log");
   await writeSecretTool(
     bin,
     `#!/bin/sh
 store=${JSON.stringify(store)}
+log=${JSON.stringify(errorLog)}
+printf 'argv:%s\\n' "$*" >> "$log"
 if [ "$1" = "lookup" ]; then
   printf 'secret-tool: Timeout was reached\\n' >&2
   exit 1
@@ -436,11 +439,14 @@ exit 1
       () => vault.load("work"),
       (error: unknown) => {
         assert.ok(error instanceof Error);
+        assert.match(error.message, /NIBBLE_KEY|keychain|key/i);
         assertNoSecrets(error, [COOKIE, original]);
         return true;
       },
     );
   });
+  const errorCalls = await readFile(errorLog, "utf8");
+  assert.equal(errorCalls.includes("argv:store"), false);
   assert.equal((await readFile(store)).toString("utf8").trim(), original);
 
   await writeSecretTool(
@@ -495,6 +501,36 @@ exit 1
   const body = await readFile(path.join(dir, "work.enc"));
   assert.equal(body.includes(COOKIE), false);
   assert.equal(body.includes(encoded), false);
+});
+
+test("an unavailable secret service without NIBBLE_KEY gives a clear error that contains no secrets.", async (t) => {
+  if (process.platform !== "linux") {
+    t.skip("secret-tool availability is a Linux keychain case");
+    return;
+  }
+  const dir = await tempDir();
+  const bin = await tempDir();
+  await writeSecretTool(
+    bin,
+    `#!/bin/sh
+printf 'Cannot autolaunch D-Bus without X11 $DISPLAY\\n' >&2
+exit 1
+`,
+  );
+  const previousPath = process.env["PATH"] ?? "";
+  await withEnv({ path: `${bin}${path.delimiter}${previousPath}`, clearKey: true }, async () => {
+    const vault = createVault(dir);
+    await assert.rejects(
+      () => vault.save("work", login()),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /NIBBLE_KEY|keychain|key/i);
+        assertNoSecrets(error, [COOKIE, Buffer.from(KEY_A).toString("base64")]);
+        return true;
+      },
+    );
+  });
+  assert.deepEqual(await readdir(dir), []);
 });
 
 test("the encrypted file is not valid JSON of the login state.", async () => {
