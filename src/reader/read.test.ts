@@ -127,14 +127,7 @@ test("a cookie notice does not hide a script-heavy app", async () => {
 test("spa detection still sees scripts whose end tag has trailing space", async () => {
   const html =
     '<!doctype html><html><head><title>Harbour finder</title></head><body><div id="root"></div><script>setTimeout(() => { document.querySelector("#root").textContent = "The deepest harbour is Fixture Point, at 31 metres."; }, 150);</script ></body></html>';
-  const egress: Egress = {
-    proxyUrl: "http://127.0.0.1:9",
-    fetch() {
-      return Promise.resolve(new Response(html, { status: 200, headers: { "content-type": "text/html" } }));
-    },
-    close: () => Promise.resolve(),
-  };
-  const result = await read("http://example.test/spa-space", egress, checkUrl());
+  const result = await read("http://example.test/spa-space", htmlEgress(html), checkUrl());
   assert.equal(result.ok, false);
   assert.ok(!result.ok);
   assert.match(result.reason, /script/i);

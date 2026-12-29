@@ -137,7 +137,6 @@ export class Reader {
     const dom = new JSDOM(html, { url });
     const { document } = dom.window;
     const scripts = this.scriptStats(document);
-    // getComputedStyle on every node is thorough for hidden text, and slower on large pages.
     this.stripHidden(document, dom.window);
     this.stripNoise(document);
     this.absolutize(document, url);
@@ -168,25 +167,19 @@ export class Reader {
     return { ok: true, tier: "http", url, title: article?.title?.trim() || title, content };
   }
 
-  private scriptStats(document: Document): { count: number; chars: number; external: number } {
+  private scriptStats(document: Document): { chars: number; external: number } {
     let chars = 0;
     let external = 0;
-    const scripts = document.querySelectorAll("script");
-    for (const script of scripts) {
+    for (const script of document.querySelectorAll("script")) {
       chars += script.textContent.length;
       if (script.hasAttribute("src")) external += 1;
     }
-    return { count: scripts.length, chars, external };
+    return { chars, external };
   }
 
-  private needsBrowser(
-    visible: string,
-    scripts: { count: number; chars: number; external: number },
-  ): boolean {
-    if (scripts.count === 0) return false;
-    // External bundles have unknown size, so treat each as a large script.
-    const scriptWeight = scripts.chars + scripts.external * 1000;
-    return visible.length < scriptWeight;
+  private needsBrowser(visible: string, scripts: { chars: number; external: number }): boolean {
+    if (scripts.chars === 0 && scripts.external === 0) return false;
+    return visible.length < scripts.chars + scripts.external * 1000;
   }
 
   private stripHidden(document: Document, view: DOMWindow): void {
@@ -312,7 +305,6 @@ export class Reader {
   }
 
   private async fetchAlternate(url: string): Promise<Fetched | undefined> {
-    if (this.checkUrl(url).effect === "deny") return undefined;
     try {
       const markdown = await this.fetchChecked(url, ACCEPT);
       if (markdown.response.ok && this.isMarkdown(this.mediaType(markdown.response))) return markdown;
