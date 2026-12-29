@@ -1,3 +1,10 @@
+<a href="https://digitalbubblegum.github.io/nibble/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/logo-dark.svg" />
+    <img src="site/logo.svg" alt="Nibble logo: a page with a mouse-shaped bite taken out of it" width="96" height="96" />
+  </picture>
+</a>
+
 # Nibble
 
 Lets AI agents browse the web with compact text snapshots, approval rules and replayable recipes, instead of screenshots.
