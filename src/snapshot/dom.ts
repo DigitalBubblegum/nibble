@@ -1,5 +1,68 @@
 /** Browser-side helpers. Each export is self-contained so Playwright can serialize it. */
 
+export function installShown(): void {
+  const shown = (node: Element, allowHiddenNative = false): boolean => {
+    if (!(node instanceof HTMLElement) && !(node instanceof SVGElement)) return false;
+    const html = node as HTMLElement;
+    const native =
+      html instanceof HTMLInputElement &&
+      (html.type === "file" || html.type === "checkbox" || html.type === "radio");
+    let current: Element | null = html;
+    while (current) {
+      const style = current.ownerDocument.defaultView?.getComputedStyle(current);
+      if (!style) return false;
+      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") {
+        return false;
+      }
+      if (current instanceof HTMLElement && current.hidden) return false;
+      if (current.getAttribute("aria-hidden") === "true") return false;
+      if (Number(style.opacity) === 0 && !(allowHiddenNative && native && current === html)) return false;
+      const fontSize = Number.parseFloat(style.fontSize);
+      if (Number.isFinite(fontSize) && fontSize < 2 && current === html) return false;
+      const parentNode: Node | null = current.parentNode;
+      current = current.parentElement ?? (parentNode instanceof ShadowRoot ? parentNode.host : null);
+    }
+    const rect = html.getBoundingClientRect();
+    if (!(allowHiddenNative && native) && (rect.width < 1 || rect.height < 1)) return false;
+    const style = html.ownerDocument.defaultView?.getComputedStyle(html);
+    if (style && !(allowHiddenNative && native)) {
+      if (style.clipPath !== "none" && style.clipPath !== "") return false;
+      if ((style.overflow === "hidden" || style.overflow === "clip") && rect.width <= 1 && rect.height <= 1) {
+        return false;
+      }
+    }
+    const doc = html.ownerDocument.documentElement;
+    const width = Math.max(doc.scrollWidth, doc.clientWidth);
+    const height = Math.max(doc.scrollHeight, doc.clientHeight);
+    if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= width || rect.top >= height) return false;
+    let ancestor: Element | null =
+      html.parentElement ?? (html.parentNode instanceof ShadowRoot ? html.parentNode.host : null);
+    while (ancestor) {
+      const ancestorStyle = ancestor.ownerDocument.defaultView?.getComputedStyle(ancestor);
+      if (ancestorStyle) {
+        const clips =
+          ancestorStyle.overflowX !== "visible" ||
+          ancestorStyle.overflowY !== "visible" ||
+          ancestorStyle.overflow !== "visible";
+        if (clips) {
+          const box = ancestor.getBoundingClientRect();
+          const overlap = !(
+            rect.right <= box.left ||
+            rect.left >= box.right ||
+            rect.bottom <= box.top ||
+            rect.top >= box.bottom
+          );
+          if (!overlap) return false;
+        }
+      }
+      const parentNode: Node | null = ancestor.parentNode;
+      ancestor = ancestor.parentElement ?? (parentNode instanceof ShadowRoot ? parentNode.host : null);
+    }
+    return true;
+  };
+  (globalThis as unknown as { __nibbleShown: typeof shown }).__nibbleShown = shown;
+}
+
 export function inspectElement(el: Element): {
   tag: string;
   type: string;
@@ -14,46 +77,30 @@ export function inspectElement(el: Element): {
   legend: string;
   visible: boolean;
 } {
-  const shown = (node: Element, allowFile: boolean): boolean => {
-    if (!(node instanceof HTMLElement) && !(node instanceof SVGElement)) return false;
-    const html = node as HTMLElement;
-    const file = html instanceof HTMLInputElement && html.type === "file";
-    let current: Element | null = html;
-    while (current) {
-      const style = current.ownerDocument.defaultView?.getComputedStyle(current);
-      if (!style) return false;
-      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse")
-        return false;
-      if (current instanceof HTMLElement && current.hidden) return false;
-      if (current.getAttribute("aria-hidden") === "true") return false;
-      if (Number(style.opacity) === 0 && !(allowFile && file && current === html)) return false;
-      const parentNode: Node | null = current.parentNode;
-      current = current.parentElement ?? (parentNode instanceof ShadowRoot ? parentNode.host : null);
-    }
-    const rect = html.getBoundingClientRect();
-    if (!allowFile && (rect.width < 1 || rect.height < 1)) return false;
-    const style = html.ownerDocument.defaultView?.getComputedStyle(html);
-    if (style && !allowFile) {
-      if (style.clipPath !== "none" && style.clipPath !== "") return false;
-      if ((style.overflow === "hidden" || style.overflow === "clip") && rect.width <= 1 && rect.height <= 1) {
-        return false;
-      }
-    }
-    const doc = html.ownerDocument.documentElement;
-    const width = Math.max(doc.scrollWidth, doc.clientWidth);
-    const height = Math.max(doc.scrollHeight, doc.clientHeight);
-    if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= width || rect.top >= height) return false;
-    return true;
-  };
-
+  const shown = (
+    globalThis as unknown as { __nibbleShown?: (node: Element, allowHiddenNative?: boolean) => boolean }
+  ).__nibbleShown;
   const element = el as HTMLElement;
   const input = element instanceof HTMLInputElement ? element : null;
   const select = element instanceof HTMLSelectElement ? element : null;
   const area = element instanceof HTMLTextAreaElement ? element : null;
   const type = input ? input.type : element instanceof HTMLButtonElement ? element.type : "";
-  const file = type === "file";
-  const visibleTarget = file ? (element.closest("label") ?? element.parentElement ?? element) : element;
-  const visible = file ? shown(visibleTarget, true) || shown(element, true) : shown(element, false);
+  const nativeHidden = type === "file" || type === "checkbox" || type === "radio";
+  const root = element.getRootNode();
+  let label: HTMLElement | null = null;
+  if (element.id && (root instanceof Document || root instanceof ShadowRoot)) {
+    const labelled = root.querySelector(`label[for="${CSS.escape(element.id)}"]`);
+    if (labelled instanceof HTMLElement) label = labelled;
+  }
+  if (!label) {
+    const wrapped = element.closest("label");
+    if (wrapped instanceof HTMLElement) label = wrapped;
+  }
+  const visible = shown
+    ? nativeHidden
+      ? shown(element, true) || (label ? shown(label) : false)
+      : shown(element)
+    : false;
   const options = select
     ? [...select.options]
         .filter((option) => option.value !== "")
@@ -62,7 +109,7 @@ export function inspectElement(el: Element): {
   const accept = input?.accept
     ? input.accept
         .split(",")
-        .map((part) => part.trim())
+        .map((part) => part.replace(/\s+/g, " ").trim())
         .filter((part) => part.length > 0)
     : [];
   const legend = (element.closest("fieldset")?.querySelector("legend")?.textContent ?? "")
@@ -103,39 +150,30 @@ export function inspectElement(el: Element): {
   };
 }
 
-export function contentLines(): string[] {
-  const shown = (node: Element): boolean => {
-    if (!(node instanceof HTMLElement) && !(node instanceof SVGElement)) return false;
-    const html = node as HTMLElement;
-    let current: Element | null = html;
-    while (current) {
-      const style = current.ownerDocument.defaultView?.getComputedStyle(current);
-      if (!style) return false;
-      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse")
-        return false;
-      if (current instanceof HTMLElement && current.hidden) return false;
-      if (current.getAttribute("aria-hidden") === "true") return false;
-      if (Number(style.opacity) === 0) return false;
-      const parentNode: Node | null = current.parentNode;
-      current = current.parentElement ?? (parentNode instanceof ShadowRoot ? parentNode.host : null);
-    }
-    const rect = html.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return false;
-    const style = html.ownerDocument.defaultView?.getComputedStyle(html);
-    if (style) {
-      if (style.clipPath !== "none" && style.clipPath !== "") return false;
-      if ((style.overflow === "hidden" || style.overflow === "clip") && rect.width <= 1 && rect.height <= 1) {
-        return false;
-      }
-    }
-    const doc = html.ownerDocument.documentElement;
-    const width = Math.max(doc.scrollWidth, doc.clientWidth);
-    const height = Math.max(doc.scrollHeight, doc.clientHeight);
-    if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= width || rect.top >= height) return false;
-    return true;
-  };
+export function frameElementShown(el: Element): boolean {
+  const shown = (
+    globalThis as unknown as { __nibbleShown?: (node: Element, allowHiddenNative?: boolean) => boolean }
+  ).__nibbleShown;
+  return shown ? shown(el) : false;
+}
 
+export function contentLines(): string[] {
+  const shown = (
+    globalThis as unknown as { __nibbleShown?: (node: Element, allowHiddenNative?: boolean) => boolean }
+  ).__nibbleShown;
+  if (!shown) return [];
   const lines: string[] = [];
+  const visibleText = (el: HTMLElement): string => {
+    const parts: string[] = [];
+    const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      const parent = node.parentElement;
+      if (parent && shown(parent)) parts.push(node.textContent ?? "");
+      node = walker.nextNode();
+    }
+    return parts.join(" ").replace(/\s+/g, " ").trim();
+  };
   const visit = (root: Document | ShadowRoot): void => {
     for (const el of root.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li")) {
       if (!(el instanceof HTMLElement) || !shown(el)) continue;
@@ -151,6 +189,15 @@ export function contentLines(): string[] {
       if (host.shadowRoot) visit(host.shadowRoot);
     }
   };
+  visit(document);
+  return lines;
+}
+
+export function alertTexts(): string[] {
+  const shown = (
+    globalThis as unknown as { __nibbleShown?: (node: Element, allowHiddenNative?: boolean) => boolean }
+  ).__nibbleShown;
+  if (!shown) return [];
   const visibleText = (el: HTMLElement): string => {
     const parts: string[] = [];
     const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -162,67 +209,17 @@ export function contentLines(): string[] {
     }
     return parts.join(" ").replace(/\s+/g, " ").trim();
   };
-
-  visit(document);
-  return lines;
-}
-
-function visibleAlertText(el: HTMLElement): string {
-  const shown = (node: Element): boolean => {
-    if (!(node instanceof HTMLElement)) return false;
-    let current: Element | null = node;
-    while (current) {
-      const style = current.ownerDocument.defaultView?.getComputedStyle(current);
-      if (!style) return false;
-      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse")
-        return false;
-      if (current instanceof HTMLElement && current.hidden) return false;
-      if (current.getAttribute("aria-hidden") === "true") return false;
-      if (Number(style.opacity) === 0) return false;
-      const parentNode: Node | null = current.parentNode;
-      current = current.parentElement ?? (parentNode instanceof ShadowRoot ? parentNode.host : null);
-    }
-    const rect = node.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return false;
-    const doc = node.ownerDocument.documentElement;
-    const width = Math.max(doc.scrollWidth, doc.clientWidth);
-    const height = Math.max(doc.scrollHeight, doc.clientHeight);
-    if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= width || rect.top >= height) return false;
-    return true;
-  };
-  const parts: string[] = [];
-  const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  let node = walker.nextNode();
-  while (node) {
-    const parent = node.parentElement;
-    if (parent && shown(parent)) parts.push(node.textContent ?? "");
-    node = walker.nextNode();
-  }
-  return parts.join(" ").replace(/\s+/g, " ").trim();
-}
-
-export function alertTexts(): string[] {
-  const shown = (node: Element): boolean => {
-    if (!(node instanceof HTMLElement)) return false;
-    let current: Element | null = node;
-    while (current) {
-      const style = current.ownerDocument.defaultView?.getComputedStyle(current);
-      if (!style) return false;
-      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse")
-        return false;
-      if (current instanceof HTMLElement && current.hidden) return false;
-      if (Number(style.opacity) === 0) return false;
-      const parentNode: Node | null = current.parentNode;
-      current = current.parentElement ?? (parentNode instanceof ShadowRoot ? parentNode.host : null);
-    }
-    const rect = node.getBoundingClientRect();
-    return rect.width >= 1 && rect.height >= 1;
-  };
   const texts: string[] = [];
-  for (const el of document.querySelectorAll("[role=alert], [role=status]")) {
-    if (!(el instanceof HTMLElement) || !shown(el)) continue;
-    const text = visibleAlertText(el);
-    if (text) texts.push(text);
-  }
+  const visit = (root: Document | ShadowRoot): void => {
+    for (const el of root.querySelectorAll("[role=alert], [role=status]")) {
+      if (!(el instanceof HTMLElement) || !shown(el)) continue;
+      const text = visibleText(el);
+      if (text) texts.push(text);
+    }
+    for (const host of root.querySelectorAll("*")) {
+      if (host.shadowRoot) visit(host.shadowRoot);
+    }
+  };
+  visit(document);
   return texts;
 }

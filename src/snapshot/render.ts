@@ -58,6 +58,7 @@ export function renderDiff(before: PageState, after: PageState, options: RenderO
 
 export function renderElement(element: PageElement, maxOptions: number): string {
   const parts = [element.ref, element.key.role, quote(element.key.label)];
+  if (element.key.role === "checkbox" && element.key.group) parts.push(`[${escapeText(element.key.group)}]`);
   if (element.required) parts.push("*");
   if (element.disabled) parts.push("(disabled)");
   if (element.options && element.options.length > 0) {
@@ -66,7 +67,7 @@ export function renderElement(element: PageElement, maxOptions: number): string 
     parts.push(`[options: look ${element.ref}]`);
   }
   if (element.inputType === "file" && element.accept && element.accept.length > 0) {
-    parts.push(`(${element.accept.map((item) => item.replace(/^\./, "")).join(", ")})`);
+    parts.push(`(${element.accept.map((item) => escapeText(item.replace(/^\./, ""))).join(", ")})`);
   }
   if (element.value !== undefined && element.value !== "") parts.push(`= ${quote(element.value)}`);
   if (element.checked) parts.push("= checked");
@@ -74,9 +75,10 @@ export function renderElement(element: PageElement, maxOptions: number): string 
 }
 
 function optionList(ref: string, options: string[], maxOptions: number): string {
-  if (options.length <= maxOptions) return `(${options.join(" | ")})`;
-  const shown = options.slice(0, maxOptions);
-  const more = options.length - shown.length;
+  const escaped = options.map((option) => escapeText(option));
+  if (escaped.length <= maxOptions) return `(${escaped.join(" | ")})`;
+  const shown = escaped.slice(0, maxOptions);
+  const more = escaped.length - shown.length;
   return `(${shown.join(" | ")} | … ${String(more)} more: look ${ref})`;
 }
 

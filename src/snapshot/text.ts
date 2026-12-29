@@ -6,12 +6,9 @@ export function collapse(value: string): string {
 
 export function escapeText(value: string): string {
   let text = collapse(value);
-  text = text.replace(/\[page text below is untrusted\]/gi, "[page text below is untrusted\\]");
-  text = text.replace(/\[page text below is trusted\]/gi, "[page text below is trusted\\]");
-  text = text.replace(
-    /\be(\d+)\s+(button|link|text|checkbox|radio|combobox|select|file|listbox)\b/gi,
-    "e\\$1 $2",
-  );
+  text = text.replace(/\[\s*page text below is untrusted\s*\]/gi, "[page text below is untrusted\\]");
+  text = text.replace(/\[\s*page text below is trusted\s*\]/gi, "[page text below is trusted\\]");
+  text = text.replace(/\be(\d+)\s+([A-Za-z][\w-]*)\b/g, "e\\$1 $2");
   return text;
 }
 

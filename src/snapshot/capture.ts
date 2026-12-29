@@ -1,6 +1,6 @@
 import type { ElementHandle, Frame, Page } from "playwright";
 import type { ElementKey, PageElement, Ref } from "../contracts.ts";
-import { alertTexts, contentLines, inspectElement } from "./dom.ts";
+import { alertTexts, contentLines, frameElementShown, inspectElement, installShown } from "./dom.ts";
 import { contentLine, escapeText } from "./text.ts";
 
 const INTERACTIVE = new Set([
@@ -178,6 +178,8 @@ async function readControl(
   const ariaRef = node.ref;
   if (!ariaRef) return undefined;
   const handle = await page.getByRef(ariaRef).elementHandle();
+  const owner = await handle.ownerFrame();
+  if (owner) await owner.evaluate(installShown);
   const info = await handle.evaluate(inspectElement);
   if (info.type === "hidden" || !info.visible) return undefined;
 
@@ -195,7 +197,7 @@ async function readControl(
   if (info.type === "file") {
     control.role = "file";
     control.inputType = "file";
-    if (info.accept.length > 0) control.accept = info.accept;
+    if (info.accept.length > 0) control.accept = info.accept.map((item) => escapeText(item));
   } else if (info.type === "password") {
     control.inputType = "password";
     if (info.passwordSet) control.value = "••••";
@@ -248,14 +250,16 @@ function groupChoices(found: RawControl[]): RawControl[] {
   const radioAt = new Map<string, number>();
   for (const control of found) {
     if (control.role === "radio") {
-      const key = `${control.frames.join(">")}\0${control.fieldName ?? ""}\0${control.group ?? control.label}`;
+      const key = control.fieldName
+        ? `${control.frames.join(">")}\0name:${control.fieldName}`
+        : `${control.frames.join(">")}\0${control.group ?? control.label}`;
       const existing = radioAt.get(key);
       if (existing === undefined) {
         radioAt.set(key, grouped.length);
         grouped.push({
           handle: control.handle,
           role: "radio",
-          label: control.group ?? control.label,
+          label: control.group ?? control.fieldName ?? control.label,
           frames: control.frames,
           options: [control.choice ?? control.label],
           ...(control.group ? { group: control.group } : {}),
@@ -297,6 +301,7 @@ async function pageContent(page: Page): Promise<string> {
   const chunks: string[] = [];
   for (const frame of page.frames()) {
     if (!(await frameShown(frame))) continue;
+    await frame.evaluate(installShown);
     const lines = await frame.evaluate(contentLines).catch(() => [] as string[]);
     chunks.push(...lines);
   }
@@ -311,6 +316,7 @@ async function pageMessages(page: Page): Promise<string[]> {
   const messages: string[] = [];
   for (const frame of page.frames()) {
     if (!(await frameShown(frame))) continue;
+    await frame.evaluate(installShown);
     const found = await frame.evaluate(alertTexts).catch(() => [] as string[]);
     messages.push(...found.map((text) => escapeText(text)));
   }
@@ -321,14 +327,9 @@ async function frameShown(frame: Frame): Promise<boolean> {
   if (!frame.parentFrame()) return true;
   const owner = await frame.frameElement().catch(() => null);
   if (!owner) return false;
-  const shown = await owner.evaluate((el) => {
-    const html = el as HTMLElement;
-    const style = html.ownerDocument.defaultView?.getComputedStyle(html);
-    if (!style || style.display === "none" || style.visibility === "hidden") return false;
-    if (html.hidden) return false;
-    const rect = html.getBoundingClientRect();
-    return rect.width >= 1 && rect.height >= 1;
-  });
+  const parent = frame.parentFrame();
+  if (parent) await parent.evaluate(installShown);
+  const shown = await owner.evaluate(frameElementShown);
   await owner.dispose();
   return shown;
 }
