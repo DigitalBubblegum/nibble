@@ -62,16 +62,29 @@ function proxyRequest(
   proxyUrl: string,
   path: string,
   headers: Record<string, string> = {},
+  connection = "close",
+  timeoutMs = 0,
 ): Promise<{ status: number; body: string }> {
   const proxy = new URL(proxyUrl);
   return new Promise((resolve, reject) => {
     const request = connect(Number(proxy.port), proxy.hostname, () => {
-      const lines = [`GET ${path} HTTP/1.1`, `Host: ${new URL(path).host}`, "Connection: close"];
+      const lines = [`GET ${path} HTTP/1.1`, `Host: ${new URL(path).host}`, `Connection: ${connection}`];
       for (const [name, value] of Object.entries(headers)) lines.push(`${name}: ${value}`);
       request.write(`${lines.join("\r\n")}\r\n\r\n`);
     });
     const chunks: Buffer[] = [];
-    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("data", (chunk: Buffer) => {
+      chunks.push(chunk);
+      const text = Buffer.concat(chunks).toString("utf8");
+      const split = text.indexOf("\r\n\r\n");
+      if (split === -1) return;
+      const status = Number(text.split(" ")[1]);
+      const body = text.slice(split + 4);
+      const lengthMatch = /content-length:\s*(\d+)/i.exec(text.slice(0, split));
+      if (lengthMatch !== null && body.length < Number(lengthMatch[1])) return;
+      request.destroy();
+      resolve({ status, body });
+    });
     request.on("error", reject);
     request.on("end", () => {
       const text = Buffer.concat(chunks).toString("utf8");
@@ -79,6 +92,15 @@ function proxyRequest(
       const body = text.split("\r\n\r\n").slice(1).join("\r\n\r\n");
       resolve({ status, body });
     });
+    if (timeoutMs > 0) {
+      const timer = setTimeout(() => {
+        request.destroy();
+        reject(new Error("proxy request timed out"));
+      }, timeoutMs);
+      request.on("close", () => {
+        clearTimeout(timer);
+      });
+    }
   });
 }
 
@@ -367,6 +389,201 @@ test("errors omit query strings, userinfo and the proxy credential", async () =>
     assert.doesNotMatch(egress.proxyUrl, /secret/);
   } finally {
     await egress.close();
+  }
+});
+
+test("fetch does not reuse a keep-alive socket for a later instance", async () => {
+  let hits = 0;
+  const target = await listen((_request, response) => {
+    hits += 1;
+    response.writeHead(200, { "content-type": "text/plain", connection: "keep-alive" }).end("kept");
+  });
+  const port = String(target.port);
+  const host = `cross.test:${port}`;
+  const first = await startEgressWithLookup({ denyDomains: [], allowPrivateHosts: [host] }, () =>
+    Promise.resolve([{ address: "127.0.0.1", family: 4 }]),
+  );
+  try {
+    const response = await first.fetch(`http://${host}/`);
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), "kept");
+  } finally {
+    await first.close();
+  }
+  const second = await startEgressWithLookup({ denyDomains: [], allowPrivateHosts: [] }, () =>
+    Promise.resolve([{ address: "1.1.1.1", family: 4 }]),
+  );
+  try {
+    await second.fetch(`http://${host}/`, { signal: AbortSignal.timeout(1500) }).catch(() => undefined);
+    assert.equal(hits, 1);
+  } finally {
+    await second.close();
+    await target.close();
+  }
+});
+
+test("the HTTP proxy does not reuse a keep-alive socket for a later instance", async () => {
+  let hits = 0;
+  const target = await listen((_request, response) => {
+    hits += 1;
+    response.writeHead(200, { "content-type": "text/plain", connection: "keep-alive" }).end("kept");
+  });
+  const port = String(target.port);
+  const host = `cross.test:${port}`;
+  const url = `http://${host}/`;
+  const first = await startEgressWithLookup({ denyDomains: [], allowPrivateHosts: [host] }, () =>
+    Promise.resolve([{ address: "127.0.0.1", family: 4 }]),
+  );
+  try {
+    const allowed = await proxyRequest(
+      first.proxyUrl,
+      url,
+      {
+        "Proxy-Authorization": proxyAuth(first.proxyUrl),
+      },
+      "keep-alive",
+    );
+    assert.equal(allowed.status, 200);
+  } finally {
+    await first.close();
+  }
+  const second = await startEgressWithLookup({ denyDomains: [], allowPrivateHosts: [] }, () =>
+    Promise.resolve([{ address: "1.1.1.1", family: 4 }]),
+  );
+  try {
+    await proxyRequest(
+      second.proxyUrl,
+      url,
+      {
+        "Proxy-Authorization": proxyAuth(second.proxyUrl),
+      },
+      "keep-alive",
+      1500,
+    ).catch(() => undefined);
+    assert.equal(hits, 1);
+  } finally {
+    await second.close();
+    await target.close();
+  }
+});
+
+test("fetch accepts 204 and 304 responses", async () => {
+  const empty = await listen((request, response) => {
+    if (request.url === "/missing") {
+      response.writeHead(304).end();
+      return;
+    }
+    response.writeHead(204).end();
+  });
+  const host = `127.0.0.1:${String(empty.port)}`;
+  const egress = await startEgress({ denyDomains: [], allowPrivateHosts: [host] });
+  try {
+    const noContent = await egress.fetch(`http://${host}/`);
+    assert.equal(noContent.status, 204);
+    assert.equal(await noContent.text(), "");
+    const notModified = await egress.fetch(`http://${host}/missing`);
+    assert.equal(notModified.status, 304);
+    assert.equal(await notModified.text(), "");
+  } finally {
+    await egress.close();
+    await empty.close();
+  }
+});
+
+test("close destroys an open CONNECT tunnel", { timeout: 5_000 }, async () => {
+  const held = await listen(() => {
+    // Keep the TCP connection open until the client or egress closes it.
+  });
+  const host = `127.0.0.1:${String(held.port)}`;
+  const egress = await startEgress({ denyDomains: [], allowPrivateHosts: [host] });
+  const tunnel = await connectThroughProxy(egress.proxyUrl, host, {
+    "Proxy-Authorization": proxyAuth(egress.proxyUrl),
+  });
+  assert.equal(tunnel.status, 200);
+  const closed = egress.close();
+  const timedOut = Symbol("timeout");
+  const result = await Promise.race([
+    closed.then(() => "closed"),
+    new Promise((resolve) => {
+      setTimeout(() => {
+        resolve(timedOut);
+      }, 2000);
+    }),
+  ]);
+  tunnel.socket.destroy();
+  await held.close();
+  assert.equal(result, "closed");
+});
+
+test("a name resolving to a reserved IPv6 address is refused", async () => {
+  const lookup: Lookup = () => Promise.resolve([{ address: "3fff::1", family: 6 }]);
+  const egress = await startEgressWithLookup({ denyDomains: [], allowPrivateHosts: [] }, lookup);
+  try {
+    const message = await refused(egress, "http://docs.example.test/");
+    assert.match(message, /docs\.example\.test/);
+    assert.match(message, /not public/);
+  } finally {
+    await egress.close();
+  }
+});
+
+test("fetch timeout and abort apply during DNS resolution", { timeout: 25_000 }, async () => {
+  const lookup: Lookup = () => new Promise(() => undefined);
+  const egress = await startEgressWithLookup({ denyDomains: [], allowPrivateHosts: [] }, lookup);
+  try {
+    const aborted = AbortSignal.abort();
+    const abortStarted = Date.now();
+    await assert.rejects(() => egress.fetch("http://hang.test/", { signal: aborted }));
+    assert.ok(Date.now() - abortStarted < 2000);
+
+    const started = Date.now();
+    const message = await refused(egress, "http://hang.test/");
+    const elapsed = Date.now() - started;
+    assert.match(message, /hang\.test/);
+    assert.ok(elapsed >= 14_000, `elapsed ${String(elapsed)}`);
+    assert.ok(elapsed < 20_000, `elapsed ${String(elapsed)}`);
+  } finally {
+    await egress.close();
+  }
+});
+
+test("an authenticated HTTP proxy refuses a private address without connecting", async () => {
+  let hits = 0;
+  const target = await listen((_request, response) => {
+    hits += 1;
+    response.writeHead(200).end("secret");
+  });
+  const egress = await startEgress({ denyDomains: [], allowPrivateHosts: [] });
+  try {
+    const result = await proxyRequest(egress.proxyUrl, `http://127.0.0.1:${String(target.port)}/`, {
+      "Proxy-Authorization": proxyAuth(egress.proxyUrl),
+    });
+    assert.equal(result.status, 403);
+    assert.match(result.body, /127\.0\.0\.1/);
+    assert.equal(hits, 0);
+  } finally {
+    await egress.close();
+    await target.close();
+  }
+});
+
+test("an authenticated CONNECT refuses a private address without connecting", async () => {
+  let hits = 0;
+  const target = await listen((_request, response) => {
+    hits += 1;
+    response.writeHead(200).end("secret");
+  });
+  const egress = await startEgress({ denyDomains: [], allowPrivateHosts: [] });
+  try {
+    const tunnel = await connectThroughProxy(egress.proxyUrl, `127.0.0.1:${String(target.port)}`, {
+      "Proxy-Authorization": proxyAuth(egress.proxyUrl),
+    });
+    assert.equal(tunnel.status, 403);
+    tunnel.socket.destroy();
+    assert.equal(hits, 0);
+  } finally {
+    await egress.close();
+    await target.close();
   }
 });
 

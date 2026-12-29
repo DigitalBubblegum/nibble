@@ -111,10 +111,10 @@ export class Guard implements Egress {
     const parsed = Guard.#parseHttpUrl(url);
     const hostname = Addresses.strip(parsed.hostname);
     const port = Guard.#port(parsed);
-    const pinned = await this.pin(hostname, port);
     const timeout = AbortSignal.timeout(TIMEOUT_MS);
     const signal = init?.signal === undefined ? timeout : AbortSignal.any([init.signal, timeout]);
     try {
+      const pinned = await Guard.#untilAbort(this.pin(hostname, port), signal);
       return await Guard.#request(parsed, pinned, init?.headers, signal);
     } catch (error) {
       throw Guard.#fetchError(hostname, error);
@@ -176,6 +176,7 @@ export class Guard implements Egress {
           method: "GET",
           headers: outgoing,
           servername: pinned.hostname,
+          agent: false,
           signal,
           lookup: (_hostname, options, callback) => {
             if (options.all === true) {
@@ -216,23 +217,49 @@ export class Guard implements Egress {
       });
       response.on("error", reject);
       response.on("end", () => {
-        const headers = new Headers();
-        for (const [name, value] of Object.entries(response.headers)) {
-          if (value === undefined) continue;
-          if (Array.isArray(value)) {
-            for (const item of value) headers.append(name, item);
-          } else {
-            headers.set(name, value);
+        try {
+          const headers = new Headers();
+          for (const [name, value] of Object.entries(response.headers)) {
+            if (value === undefined) continue;
+            if (Array.isArray(value)) {
+              for (const item of value) headers.append(name, item);
+            } else {
+              headers.set(name, value);
+            }
           }
+          const status = response.statusCode ?? 502;
+          const body = status === 204 || status === 205 || status === 304 ? null : Buffer.concat(chunks);
+          resolve(new Response(body, { status, headers }));
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error(`Request to ${host} failed.`));
         }
-        resolve(
-          new Response(Buffer.concat(chunks), {
-            status: response.statusCode ?? 502,
-            headers,
-          }),
-        );
       });
     });
+  }
+
+  static #untilAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) return Promise.reject(Guard.#abortError(signal));
+    return new Promise((resolve, reject) => {
+      const onAbort = (): void => {
+        reject(Guard.#abortError(signal));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        (value) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(value);
+        },
+        (error: unknown) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(error instanceof Error ? error : new Error("Request failed."));
+        },
+      );
+    });
+  }
+
+  static #abortError(signal: AbortSignal): Error {
+    if (signal.reason instanceof Error) return signal.reason;
+    return new DOMException("The operation was aborted.", "AbortError");
   }
 
   static #fetchError(host: string, error: unknown): Error {

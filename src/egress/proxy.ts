@@ -1,4 +1,10 @@
-import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import {
+  createServer,
+  request as httpRequest,
+  type ClientRequest,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import { connect } from "node:net";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
@@ -9,10 +15,19 @@ type Pin = (hostname: string, port: number) => Promise<Pinned>;
 export class LoopbackProxy {
   readonly url: string;
   readonly #server: ReturnType<typeof createServer>;
+  readonly #sockets: Set<Duplex>;
+  readonly #requests: Set<ClientRequest>;
 
-  private constructor(server: ReturnType<typeof createServer>, url: string) {
+  private constructor(
+    server: ReturnType<typeof createServer>,
+    url: string,
+    sockets: Set<Duplex>,
+    requests: Set<ClientRequest>,
+  ) {
     this.#server = server;
     this.url = url;
+    this.#sockets = sockets;
+    this.#requests = requests;
   }
 
   static async start(options: {
@@ -21,13 +36,16 @@ export class LoopbackProxy {
     user: string;
     password: string;
   }): Promise<LoopbackProxy> {
+    const sockets = new Set<Duplex>();
+    const requests = new Set<ClientRequest>();
     const server = createServer((request, response) => {
-      LoopbackProxy.#onRequest(options, request, response).catch((error: unknown) => {
+      LoopbackProxy.#onRequest(options, request, response, requests).catch((error: unknown) => {
         LoopbackProxy.#fail(response, error);
       });
     });
     server.on("connect", (request, socket, head) => {
-      LoopbackProxy.#onConnect(options, request, socket, head).catch((error: unknown) => {
+      LoopbackProxy.#track(sockets, socket);
+      LoopbackProxy.#onConnect(options, request, socket, head, sockets).catch((error: unknown) => {
         const message = error instanceof Error ? error.message : "CONNECT failed";
         socket.end(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n${message}`);
       });
@@ -37,16 +55,27 @@ export class LoopbackProxy {
     });
     const address = server.address() as AddressInfo;
     const url = `http://${options.user}:${options.password}@127.0.0.1:${String(address.port)}`;
-    return new LoopbackProxy(server, url);
+    return new LoopbackProxy(server, url, sockets, requests);
   }
 
   async close(): Promise<void> {
+    for (const socket of this.#sockets) socket.destroy();
+    this.#sockets.clear();
+    for (const request of this.#requests) request.destroy();
+    this.#requests.clear();
     await new Promise<void>((resolve, reject) => {
       this.#server.close((error) => {
         if (error) reject(error);
         else resolve();
       });
       this.#server.closeAllConnections();
+    });
+  }
+
+  static #track(sockets: Set<Duplex>, socket: Duplex): void {
+    sockets.add(socket);
+    socket.on("close", () => {
+      sockets.delete(socket);
     });
   }
 
@@ -57,6 +86,7 @@ export class LoopbackProxy {
     },
     request: IncomingMessage,
     response: ServerResponse,
+    requests: Set<ClientRequest>,
   ): Promise<void> {
     if (!options.authorize(LoopbackProxy.#header(request, "proxy-authorization"))) {
       response.writeHead(407, {
@@ -80,7 +110,7 @@ export class LoopbackProxy {
     }
     const port = url.port !== "" ? Number(url.port) : 80;
     const pinned = await options.pin(url.hostname, port);
-    await LoopbackProxy.#forward(request, response, url, pinned);
+    await LoopbackProxy.#forward(request, response, url, pinned, requests);
   }
 
   static async #onConnect(
@@ -91,6 +121,7 @@ export class LoopbackProxy {
     request: IncomingMessage,
     socket: Duplex,
     head: Buffer,
+    sockets: Set<Duplex>,
   ): Promise<void> {
     if (!options.authorize(LoopbackProxy.#header(request, "proxy-authorization"))) {
       socket.end(
@@ -109,6 +140,7 @@ export class LoopbackProxy {
     const pinned = await options.pin(url.hostname, port);
     await new Promise<void>((resolve, reject) => {
       const upstream = connect({ host: pinned.address, port: pinned.port, family: pinned.family }, () => {
+        LoopbackProxy.#track(sockets, upstream);
         socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
         if (head.length > 0) upstream.write(head);
         upstream.pipe(socket);
@@ -125,6 +157,7 @@ export class LoopbackProxy {
     response: ServerResponse,
     url: URL,
     pinned: Pinned,
+    requests: Set<ClientRequest>,
   ): Promise<void> {
     const headers: Record<string, string | string[] | undefined> = { ...request.headers };
     delete headers["proxy-authorization"];
@@ -138,6 +171,7 @@ export class LoopbackProxy {
           path: `${url.pathname}${url.search}`,
           method: request.method,
           headers,
+          agent: false,
           lookup: (_hostname, lookupOptions, callback) => {
             if (lookupOptions.all === true) {
               callback(null, [{ address: pinned.address, family: pinned.family }]);
@@ -152,6 +186,10 @@ export class LoopbackProxy {
           incoming.on("end", resolve);
         },
       );
+      requests.add(upstream);
+      upstream.on("close", () => {
+        requests.delete(upstream);
+      });
       upstream.on("error", reject);
       request.pipe(upstream);
     });

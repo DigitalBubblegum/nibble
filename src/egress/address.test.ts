@@ -42,6 +42,11 @@ const blocked: [string, string][] = [
   ["::ffff:169.254.169.254", "mapped metadata"],
   ["::ffff:192.168.0.1", "mapped private"],
   ["::ffff:100.64.0.1", "mapped cgnat"],
+  ["64:ff9b:1::7f00:1", "local-use nat64"],
+  ["fec0::1", "deprecated site-local"],
+  ["::127.0.0.1", "ipv4-compatible loopback"],
+  ["3fff::1", "documentation"],
+  ["4000::1", "outside global unicast"],
 ];
 
 const allowed = ["1.1.1.1", "8.8.8.8", "9.9.9.9", "2001:4860:4860::8888", "2606:4700:4700::1111"];

@@ -4,6 +4,7 @@ import { BlockList, isIP } from "node:net";
 // eslint-disable-next-line @typescript-eslint/no-extraneous-class -- static BlockList helpers grouped without module-level functions
 export class Addresses {
   static readonly #blocked = Addresses.#build();
+  static readonly #globalUnicast = Addresses.#global();
 
   static isPublic(address: string): boolean {
     const ip = Addresses.strip(address);
@@ -12,6 +13,7 @@ export class Addresses {
     if (family !== 6) return false;
     const mapped = Addresses.#mappedIpv4(ip);
     if (mapped !== undefined) return Addresses.isPublic(mapped);
+    if (!Addresses.#globalUnicast.check(ip, "ipv6")) return false;
     return !Addresses.#blocked.check(ip, "ipv6");
   }
 
@@ -47,12 +49,19 @@ export class Addresses {
       ["2001::", 23],
       ["2001:db8::", 32],
       ["2002::", 16],
+      ["3fff::", 20],
       ["fc00::", 7],
       ["fe80::", 10],
       ["ff00::", 8],
     ];
     for (const [net, prefix] of v4) list.addSubnet(net, prefix, "ipv4");
     for (const [net, prefix] of v6) list.addSubnet(net, prefix, "ipv6");
+    return list;
+  }
+
+  static #global(): BlockList {
+    const list = new BlockList();
+    list.addSubnet("2000::", 3, "ipv6");
     return list;
   }
 
