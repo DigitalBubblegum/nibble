@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Application form</title>
+  </head>
+  <body>
+    <form id="application">
+      <label>Full name <input name="name" required /></label>
+      <contact-fields></contact-fields>
+      <button type="submit">Send application</button>
+    </form>
+    <script>
+      customElements.define(
+        "contact-fields",
+        class extends HTMLElement {
+          connectedCallback() {
+            this.attachShadow({ mode: "open" }).innerHTML =
+              '<label>Email <input name="email" type="email" required /></label>' +
+              '<label><input name="remote" type="checkbox" value="yes" /> Open to remote work</label>';
+          }
+        },
+      );
+      document.querySelector("#application").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const data = new FormData(event.target);
+        const shadow = document.querySelector("contact-fields").shadowRoot;
+        data.set("email", shadow.querySelector("[name=email]").value);
+        if (shadow.querySelector("[name=remote]").checked) data.set("remote", "yes");
+        await fetch("/submit/framed-form", { method: "POST", body: data });
+        document.body.innerHTML = "<h1>Application received</h1>";
+      });
+    </script>
+  </body>
+</html>
