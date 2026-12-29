@@ -70,7 +70,8 @@
             photographs it again. Nibble is a browser layer that hands over the useful bite as text.
           </p>
           <p class="actions">
-            <a class="button" href="https://github.com/DigitalBubblegum/nibble">Follow the build on GitHub</a>
+            <a class="button" href="#waitlist">Join the waitlist</a>
+            <a class="follow" href="https://github.com/DigitalBubblegum/nibble">Follow the build on GitHub</a>
           </p>
           <p class="status">
             In development. There is nothing to install yet, so this demo is an illustration.
@@ -266,6 +267,45 @@ Remote role<span class="wide"> on the payments team</span>.
           tested against screenshots and against the tools that already use text. The results go on this page,
           including if they're embarrassing.
         </p>
+      </section>
+      <!-- Google rejects unknown price values without telling the page, so each option must match the Google Form word for word. -->
+      <section class="waitlist" id="waitlist" aria-labelledby="waitlist-title">
+        <div>
+          <h2 id="waitlist-title">Hear when there's something to try</h2>
+          <p>
+            Leave your email and we'll write when Nibble is worth your time. Two optional questions help us
+            decide what to build.
+          </p>
+        </div>
+        <form
+          action="https://docs.google.com/forms/d/e/1FAIpQLSfY3p2_reSYUDFxZppFOIqCB2myzhbPG7jwAKnQd7Q5XXEPCA/formResponse"
+          method="post"
+        >
+          <label for="email">Email</label>
+          <input id="email" name="entry.1554236240" type="email" autocomplete="email" required />
+          <label for="use">What would you use Nibble for? <small>Optional</small></label>
+          <textarea id="use" name="entry.1898161895" rows="3" maxlength="500"></textarea>
+          <fieldset>
+            <legend>How much would you pay per month for a hosted version? <small>Optional</small></legend>
+            <label
+              ><input type="radio" name="entry.841104446" value="Nothing, free only" />Nothing, free
+              only</label
+            >
+            <label><input type="radio" name="entry.841104446" value="Up to $10" />Up to $10</label>
+            <label><input type="radio" name="entry.841104446" value="$10 to $30" />$10 to $30</label>
+            <label><input type="radio" name="entry.841104446" value="$30 to $100" />$30 to $100</label>
+            <label><input type="radio" name="entry.841104446" value="More than $100" />More than $100</label>
+          </fieldset>
+          <p class="trap" aria-hidden="true">
+            <label>Leave this empty <input name="leave_empty" tabindex="-1" autocomplete="off" /></label>
+          </p>
+          <button class="button">Join the waitlist</button>
+          <p class="privacy">
+            Your answers are stored in a private Google Sheet. We use them only for Nibble news and to decide
+            what to build, and we never sell them. To be removed, reply to any email you get from us.
+          </p>
+        </form>
+        <p id="waitlist-status" role="status" tabindex="-1"></p>
       </section>
       <section class="built">
         <h2>Built by agents, for agents</h2>
