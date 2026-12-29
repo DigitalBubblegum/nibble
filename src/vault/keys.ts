@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { KeyStore } from "../contracts.ts";
 
 const KEY_BYTES = 32;
@@ -10,6 +10,7 @@ const COMMAND_MS = 10_000;
 interface CommandResult {
   code: number | null;
   stdout: string;
+  stderr: string;
   missing: boolean;
 }
 
@@ -99,10 +100,8 @@ class Keychain {
         "The keychain vault key is unreadable. Unlock the keychain and retry.",
       );
     }
-    if (lookup.code !== 1) {
-      throw new Error(
-        "Could not read the vault key from the system keychain. Unlock the keychain and retry.",
-      );
+    if (lookup.code !== 1 || lookup.stderr.trim() !== "") {
+      return undefined;
     }
     const created = this.keys.create();
     const stored = await this.command.run(
@@ -149,6 +148,24 @@ class Keychain {
     if (stored.code !== 0) {
       throw new Error("Could not store the vault key in the system keychain. Unlock the keychain and retry.");
     }
+    const verify = await this.command.run("security", [
+      "find-generic-password",
+      "-s",
+      SERVICE,
+      "-a",
+      ACCOUNT,
+      "-w",
+    ]);
+    if (verify.missing || verify.code !== 0) {
+      throw new Error("Could not store the vault key in the system keychain. Unlock the keychain and retry.");
+    }
+    const saved = this.keys.decode(
+      verify.stdout.trim(),
+      "The keychain vault key is unreadable. Unlock the keychain and retry.",
+    );
+    if (saved.byteLength !== created.byteLength || !timingSafeEqual(saved, created)) {
+      throw new Error("Could not store the vault key in the system keychain. Unlock the keychain and retry.");
+    }
     return created;
   }
 }
@@ -162,6 +179,7 @@ class Command {
         stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       });
       const stdout: Buffer[] = [];
+      const stderr: Buffer[] = [];
       let settled = false;
 
       const finish = (result: CommandResult): void => {
@@ -181,10 +199,12 @@ class Command {
       child.stdout?.on("data", (chunk: Buffer) => {
         stdout.push(chunk);
       });
-      child.stderr?.resume();
+      child.stderr?.on("data", (chunk: Buffer) => {
+        stderr.push(chunk);
+      });
       child.on("error", (error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") {
-          finish({ code: null, stdout: "", missing: true });
+          finish({ code: null, stdout: "", stderr: "", missing: true });
           return;
         }
         if (settled) return;
@@ -193,7 +213,12 @@ class Command {
         reject(new Error("The system keychain could not be started. Unlock the keychain and retry."));
       });
       child.on("close", (code) => {
-        finish({ code, stdout: Buffer.concat(stdout).toString("utf8"), missing: false });
+        finish({
+          code,
+          stdout: Buffer.concat(stdout).toString("utf8"),
+          stderr: Buffer.concat(stderr).toString("utf8"),
+          missing: false,
+        });
       });
 
       if (stdin !== undefined) {

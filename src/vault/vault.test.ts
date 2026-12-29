@@ -54,6 +54,12 @@ async function tempDir(): Promise<string> {
   return dir;
 }
 
+async function writeSecretTool(bin: string, script: string): Promise<void> {
+  const file = path.join(bin, "secret-tool");
+  await writeFile(file, script, { mode: 0o700 });
+  await chmod(file, 0o700);
+}
+
 function modeOf(statMode: number): number {
   return statMode & 0o777;
 }
@@ -368,6 +374,127 @@ test("save does not follow a profiles directory that is a symlink.", async () =>
   const vault = createVault(link, new FakeKeyStore(KEY_A));
   await assert.rejects(() => vault.save("work", login()));
   assert.deepEqual(await readdir(real), []);
+});
+
+test("a keychain lookup error does not replace the stored vault key.", async (t) => {
+  if (process.platform !== "linux") {
+    t.skip("secret-tool lookup errors are a Linux keychain case");
+    return;
+  }
+  const dir = await tempDir();
+  const bin = await tempDir();
+  const store = path.join(bin, "store.bin");
+  const previousPath = process.env["PATH"] ?? "";
+  await writeSecretTool(
+    bin,
+    `#!/bin/sh
+store=${JSON.stringify(store)}
+if [ "$1" = "lookup" ]; then
+  if [ -f "$store" ]; then
+    IFS= read -r key < "$store" || true
+    printf '%s' "$key"
+    exit 0
+  fi
+  exit 1
+fi
+if [ "$1" = "store" ]; then
+  IFS= read -r key || true
+  printf '%s' "$key" > "$store"
+  exit 0
+fi
+exit 1
+`,
+  );
+
+  await withEnv({ path: `${bin}${path.delimiter}${previousPath}`, clearKey: true }, async () => {
+    const vault = createVault(dir);
+    await vault.save("work", login());
+  });
+  const original = (await readFile(store)).toString("utf8").trim();
+  assert.equal(original.length > 0, true);
+
+  await writeSecretTool(
+    bin,
+    `#!/bin/sh
+store=${JSON.stringify(store)}
+if [ "$1" = "lookup" ]; then
+  printf 'secret-tool: Timeout was reached\\n' >&2
+  exit 1
+fi
+if [ "$1" = "store" ]; then
+  IFS= read -r key || true
+  printf '%s' "$key" > "$store"
+  exit 0
+fi
+exit 1
+`,
+  );
+
+  await withEnv({ path: `${bin}${path.delimiter}${previousPath}`, clearKey: true }, async () => {
+    const vault = createVault(dir);
+    await assert.rejects(
+      () => vault.load("work"),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assertNoSecrets(error, [COOKIE, original]);
+        return true;
+      },
+    );
+  });
+  assert.equal((await readFile(store)).toString("utf8").trim(), original);
+
+  await writeSecretTool(
+    bin,
+    `#!/bin/sh
+store=${JSON.stringify(store)}
+if [ "$1" = "lookup" ]; then
+  if [ -f "$store" ]; then
+    IFS= read -r key < "$store" || true
+    printf '%s' "$key"
+    exit 0
+  fi
+  exit 1
+fi
+if [ "$1" = "store" ]; then
+  IFS= read -r key || true
+  printf '%s' "$key" > "$store"
+  exit 0
+fi
+exit 1
+`,
+  );
+  await withEnv({ path: `${bin}${path.delimiter}${previousPath}`, clearKey: true }, async () => {
+    const vault = createVault(dir);
+    assert.deepEqual(await vault.load("work"), login());
+  });
+});
+
+test("NIBBLE_KEY is used when secret-tool is installed but the secret service is unavailable.", async (t) => {
+  if (process.platform !== "linux") {
+    t.skip("secret-tool availability is a Linux keychain case");
+    return;
+  }
+  const dir = await tempDir();
+  const bin = await tempDir();
+  const store = path.join(bin, "store.bin");
+  const encoded = Buffer.from(KEY_A).toString("base64");
+  await writeSecretTool(
+    bin,
+    `#!/bin/sh
+printf 'Cannot autolaunch D-Bus without X11 $DISPLAY\\n' >&2
+exit 1
+`,
+  );
+  const previousPath = process.env["PATH"] ?? "";
+  await withEnv({ path: `${bin}${path.delimiter}${previousPath}`, nibbleKey: encoded }, async () => {
+    const vault = createVault(dir);
+    await vault.save("work", login());
+    assert.deepEqual(await vault.load("work"), login());
+  });
+  await assert.rejects(() => readFile(store));
+  const body = await readFile(path.join(dir, "work.enc"));
+  assert.equal(body.includes(COOKIE), false);
+  assert.equal(body.includes(encoded), false);
 });
 
 test("the encrypted file is not valid JSON of the login state.", async () => {
