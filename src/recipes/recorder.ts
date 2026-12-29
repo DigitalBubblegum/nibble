@@ -39,7 +39,7 @@ export class Recorder {
         last.set(id, index);
         return;
       }
-      if (kind === "click" || kind === "goto") last.clear();
+      last.clear();
     });
     return steps.filter((_, index) => !dropped.has(index));
   }

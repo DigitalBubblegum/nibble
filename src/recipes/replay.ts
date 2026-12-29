@@ -97,8 +97,8 @@ export class Replay {
 
   private checkHost(startUrl: string, currentUrl: string): string | undefined {
     try {
-      if (this.urls.host(startUrl) !== this.urls.host(currentUrl)) {
-        return `Replay refused: the current page is on a different host from the recipe. Open a URL on ${this.urls.host(startUrl)}.`;
+      if (this.urls.origin(startUrl) !== this.urls.origin(currentUrl)) {
+        return `Replay refused: the current page is not on the recipe's scheme and host. Open a URL on ${this.urls.origin(startUrl)}.`;
       }
     } catch {
       return "Replay refused: the current page URL is invalid. Open the recipe start URL.";

@@ -213,6 +213,25 @@ test("Bad parameters fail before the first step.", async () => {
   }
 });
 
+test("replay keeps the recipe's scheme", async () => {
+  const { recipes } = await tempRecipes();
+  const saved = await recipes.save("job-apply", START, recordedForm());
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    saved,
+    replayParams(),
+    () => liveForm("http://jobs.example.test/apply"),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.equal(result.ok, false);
+  assert.ok(!result.ok);
+  assert.match(result.reason, /scheme|http|origin/i);
+  assert.equal(sent.length, 0);
+});
+
 test("A different host is refused.", async () => {
   const { recipes } = await tempRecipes();
   const saved = await recipes.save("job-apply", START, recordedForm());
@@ -329,6 +348,39 @@ test("only the last set of a field is kept when no click or navigation came betw
   const fillFirst = saved.steps[1];
   assert.ok(fillFirst !== undefined && fillFirst.kind === "fill");
   assert.equal(saved.params[fillFirst.param], "First name");
+});
+
+test("a key press keeps both sets of the same field", async () => {
+  const { recipes } = await tempRecipes();
+  const skills = key("textbox", "Skills");
+  const steps: PerformedStep[] = [
+    { action: { kind: "fill", ref: "e1", value: "TypeScript" }, target: skills },
+    { action: { kind: "press", ref: "e1", key: "Enter" }, target: skills },
+    { action: { kind: "fill", ref: "e1", value: "React" }, target: skills },
+    { action: { kind: "press", ref: "e1", key: "Enter" }, target: skills },
+  ];
+  const saved = await recipes.save("tags", START, steps);
+  assert.deepEqual(
+    saved.steps.map((step) => step.kind),
+    ["fill", "press", "fill", "press"],
+  );
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    saved,
+    { skills: "Go", skills_2: "Rust" },
+    () => page(START, [element("r1", skills)]),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(sent, [
+    { kind: "fill", ref: "r1", value: "Go" },
+    { kind: "press", ref: "r1", key: "Enter" },
+    { kind: "fill", ref: "r1", value: "Rust" },
+    { kind: "press", ref: "r1", key: "Enter" },
+  ]);
 });
 
 test("save fails when the page needs its query string to load", async () => {

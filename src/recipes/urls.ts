@@ -13,6 +13,10 @@ export class RecipeUrls {
     return this.parse(url).host;
   }
 
+  origin(url: string): string {
+    return this.httpUrl(url).origin;
+  }
+
   stripQuery(url: string): string {
     const parsed = this.httpUrl(url);
     if (parsed.search !== "" && this.needsQuery(parsed.pathname)) {
