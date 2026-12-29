@@ -23,7 +23,10 @@ export class PolicyEngine implements Policy {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return this.verdict("deny", "navigate", "Only http and https URLs are allowed.");
     }
-    const host = parsed.hostname;
+    const host = this.hosts.normalize(parsed.hostname);
+    if (host.length === 0) {
+      return this.verdict("deny", "navigate", "Use an absolute http or https URL.");
+    }
     if (this.hosts.deniedByList(host, this.rules.denyDomains)) {
       return this.verdict("deny", "navigate", "This domain is denied by the owner rules.");
     }

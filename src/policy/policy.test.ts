@@ -415,6 +415,26 @@ test("domain matching accepts subdomains and rejects lookalikes", async () => {
   assert.equal(policy.checkUrl("https://notevil.example/path").effect, "allow");
 });
 
+test("trailing dots are normalised before domain rules", async () => {
+  const denied = await policyFrom("deny-trailing-dots.json", {
+    ...defaults,
+    denyDomains: ["example.com"],
+  });
+  assert.equal(denied.checkUrl("https://example.com../").effect, "deny");
+  assert.equal(denied.checkUrl("https://sub.example.com../").effect, "deny");
+  assert.equal(denied.checkUrl("https://example.com./").effect, "deny");
+
+  const allowed = await policyFrom("allow-trailing-dots.json", {
+    ...defaults,
+    allowDomains: ["example.com"],
+    denyDomains: [],
+  });
+  assert.equal(allowed.checkUrl("https://example.com../").effect, "allow");
+  assert.equal(allowed.checkUrl("https://sub.example.com../").effect, "allow");
+  assert.equal(allowed.checkUrl("https://other.test../").effect, "deny");
+  assert.equal(allowed.checkUrl("https://notexample.com../").effect, "deny");
+});
+
 test("internationalized deny domains match punycode request hosts", async () => {
   const policy = await policyFrom("idn-domains.json", {
     ...defaults,
@@ -568,6 +588,22 @@ test("after filling a field with a unique marker, the marker is absent from the 
   assert.equal(typeof line.timestamp, "string");
   assert.deepEqual(line.target, tableElements.name.key);
   assert.equal((await stat(logFile)).mode & 0o777, 0o600);
+});
+
+test("action log creates a missing directory before the first append", async () => {
+  const parent = path.join(dir, "missing-log-parent", "nibble");
+  const logFile = path.join(parent, "actions.jsonl");
+  const log = createActionLog(logFile);
+  await log.append({
+    session: "s1",
+    event: "open",
+    url: "https://jobs.example.test/apply",
+    ok: true,
+  });
+  assert.equal((await stat(parent)).mode & 0o777, 0o700);
+  assert.equal((await stat(logFile)).mode & 0o777, 0o600);
+  const written = await readFile(logFile, "utf8");
+  assert.equal(written.trim().length > 0, true);
 });
 
 test("missing rules file uses defaults", async () => {

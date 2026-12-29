@@ -1,4 +1,5 @@
-import { open } from "node:fs/promises";
+import { mkdir, open } from "node:fs/promises";
+import path from "node:path";
 import type { ActionLog, LogEntry } from "../contracts.ts";
 
 export class ActionLogFile implements ActionLog {
@@ -21,6 +22,7 @@ export class ActionLogFile implements ActionLog {
     if (entry.effect !== undefined) line["effect"] = entry.effect;
     if (entry.detail !== undefined) line["detail"] = this.stripDetail(entry.detail);
 
+    await mkdir(path.dirname(this.logFile), { recursive: true, mode: 0o700 });
     const handle = await open(this.logFile, "a", 0o600);
     try {
       await handle.chmod(0o600);

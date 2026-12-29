@@ -24,9 +24,10 @@ PRIVATE.addSubnet("ff00::", 8, "ipv6");
 
 export class Hosts {
   normalize(host: string): string {
-    const trimmed = host.trim().toLowerCase().replace(/\.$/, "");
+    const trimmed = host.trim().toLowerCase().replace(/\.+$/, "");
+    if (trimmed.length === 0) return "";
     const ascii = domainToASCII(trimmed);
-    return ascii.length > 0 ? ascii.toLowerCase() : trimmed;
+    return ascii.length > 0 ? ascii.toLowerCase() : "";
   }
 
   matchesDomain(host: string, domain: string): boolean {
