@@ -1,4 +1,5 @@
 import { BlockList, isIP } from "node:net";
+import { domainToASCII } from "node:url";
 
 const PRIVATE = new BlockList();
 PRIVATE.addSubnet("0.0.0.0", 8, "ipv4");
@@ -23,7 +24,9 @@ PRIVATE.addSubnet("ff00::", 8, "ipv6");
 
 export class Hosts {
   normalize(host: string): string {
-    return host.trim().toLowerCase().replace(/\.$/, "");
+    const trimmed = host.trim().toLowerCase().replace(/\.$/, "");
+    const ascii = domainToASCII(trimmed);
+    return ascii.length > 0 ? ascii.toLowerCase() : trimmed;
   }
 
   matchesDomain(host: string, domain: string): boolean {

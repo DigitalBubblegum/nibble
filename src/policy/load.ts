@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { domainToASCII } from "node:url";
 import type { ActionClass, Effect, Rules } from "../contracts.ts";
 import { PolicyEngine } from "./engine.ts";
 
@@ -112,7 +113,7 @@ export class RulesLoader {
         );
       }
     }
-    const approval = value["approval"] ?? DEFAULT_FILE.approval;
+    const approval = this.field(value, "approval", DEFAULT_FILE.approval);
     if (!this.isApproval(approval)) {
       throw new Error(
         `Security rules at ${securityFile} have an invalid approval level. Use everything, final or yolo.`,
@@ -120,20 +121,27 @@ export class RulesLoader {
     }
     return {
       approval,
-      actions: this.actions(value["actions"] ?? DEFAULT_FILE.actions, securityFile),
-      allowDomains: this.allowDomains(value["allowDomains"] ?? DEFAULT_FILE.allowDomains, securityFile),
-      denyDomains: this.stringList(
-        value["denyDomains"] ?? DEFAULT_FILE.denyDomains,
+      actions: this.actions(this.field(value, "actions", DEFAULT_FILE.actions), securityFile),
+      allowDomains: this.allowDomains(
+        this.field(value, "allowDomains", DEFAULT_FILE.allowDomains),
+        securityFile,
+      ),
+      denyDomains: this.domains(
+        this.field(value, "denyDomains", DEFAULT_FILE.denyDomains),
         "denyDomains",
         securityFile,
       ),
       allowPrivateHosts: this.privateHosts(
-        value["allowPrivateHosts"] ?? DEFAULT_FILE.allowPrivateHosts,
+        this.field(value, "allowPrivateHosts", DEFAULT_FILE.allowPrivateHosts),
         securityFile,
       ),
-      uploadRoots: this.uploadRoots(value["uploadRoots"] ?? DEFAULT_FILE.uploadRoots, securityFile),
-      dryRun: this.boolean(value["dryRun"] ?? DEFAULT_FILE.dryRun, "dryRun", securityFile),
+      uploadRoots: this.uploadRoots(this.field(value, "uploadRoots", DEFAULT_FILE.uploadRoots), securityFile),
+      dryRun: this.boolean(this.field(value, "dryRun", DEFAULT_FILE.dryRun), "dryRun", securityFile),
     };
+  }
+
+  field(value: Record<string, unknown>, key: string, fallback: unknown): unknown {
+    return Object.hasOwn(value, key) ? value[key] : fallback;
   }
 
   resolve(file: SecurityFile): Rules {
@@ -177,7 +185,55 @@ export class RulesLoader {
 
   allowDomains(value: unknown, securityFile: string): "any" | string[] {
     if (value === "any") return "any";
-    return this.stringList(value, "allowDomains", securityFile);
+    return this.domains(value, "allowDomains", securityFile);
+  }
+
+  domains(value: unknown, field: string, securityFile: string): string[] {
+    const entries = this.stringList(value, field, securityFile);
+    return entries.map((entry) => this.normalizeDomain(entry, field, securityFile));
+  }
+
+  normalizeDomain(entry: string, field: string, securityFile: string): string {
+    const trimmed = entry.trim();
+    if (
+      trimmed.length === 0 ||
+      trimmed.includes("*") ||
+      trimmed.includes("/") ||
+      trimmed.includes(":") ||
+      trimmed.includes("?") ||
+      trimmed.includes("#") ||
+      trimmed.includes("@") ||
+      trimmed.includes(" ")
+    ) {
+      throw new Error(
+        `Security rules at ${securityFile} have an invalid ${field} entry. Use a bare domain such as blocked.test.`,
+      );
+    }
+    const ascii = domainToASCII(trimmed).toLowerCase();
+    if (!this.isBareDomain(ascii)) {
+      throw new Error(
+        `Security rules at ${securityFile} have an invalid ${field} entry. Use a bare domain such as blocked.test.`,
+      );
+    }
+    return ascii;
+  }
+
+  isBareDomain(ascii: string): boolean {
+    if (ascii.length === 0 || ascii.length > 253) return false;
+    const labels = ascii.split(".");
+    return labels.every((label) => this.isDomainLabel(label));
+  }
+
+  isDomainLabel(label: string): boolean {
+    if (label.length === 0 || label.length > 63) return false;
+    if (label.startsWith("-") || label.endsWith("-")) return false;
+    for (const char of label) {
+      const code = char.charCodeAt(0);
+      const digit = code >= 48 && code <= 57;
+      const letter = code >= 97 && code <= 122;
+      if (!digit && !letter && char !== "-") return false;
+    }
+    return true;
   }
 
   stringList(value: unknown, field: string, securityFile: string): string[] {

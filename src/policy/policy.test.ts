@@ -76,6 +76,7 @@ const tableElements = {
   confirm: element({ ref: "e16", key: key("button", "Confirm"), inputType: "button" }),
   back: element({ ref: "e17", key: key("button", "Back"), inputType: "button" }),
   resume: element({ ref: "e18", key: key("button", "Resume"), inputType: "file" }),
+  proceed: element({ ref: "e19", key: key("button", "Proceed"), inputType: "submit" }),
 };
 
 test("table test covers every rule including Enter in a normal text field", async () => {
@@ -231,6 +232,36 @@ test("table test covers every rule including Enter in a normal text field", asyn
       effect: "allow",
     },
     {
+      name: "Shift+Enter in a normal text field is irreversible",
+      action: { kind: "press", ref: "e1", key: "Shift+Enter" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "NumpadEnter in a normal text field is irreversible",
+      action: { kind: "press", ref: "e1", key: "NumpadEnter" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "Control+Enter in a normal text field is irreversible",
+      action: { kind: "press", ref: "e1", key: "Control+Enter" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "literal space on a Proceed submit button is classified as a click",
+      action: { kind: "press", ref: "e19", key: " " },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "Shift+Space on a Proceed submit button is classified as a click",
+      action: { kind: "press", ref: "e19", key: "Shift+Space" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
       name: "upload inside a root uses the upload effect",
       action: { kind: "upload", ref: "e18", path: inside },
       class: "upload",
@@ -287,6 +318,27 @@ test("dryRun denies submit even when irreversible is allow", async () => {
   assert.equal(verdict.effect, "deny");
 });
 
+test("submit-capable key presses stay irreversible under dryRun", async () => {
+  const policy = await policyFrom("dry-run-keys.json", {
+    ...defaults,
+    dryRun: true,
+    actions: { irreversible: "allow" },
+  });
+  const state = page([tableElements.name, tableElements.proceed]);
+  const presses: Action[] = [
+    { kind: "press", ref: "e1", key: "Shift+Enter" },
+    { kind: "press", ref: "e1", key: "NumpadEnter" },
+    { kind: "press", ref: "e1", key: "Control+Enter" },
+    { kind: "press", ref: "e19", key: " " },
+    { kind: "press", ref: "e19", key: "Shift+Space" },
+  ];
+  for (const action of presses) {
+    const verdict = await policy.checkAction(action, state);
+    assert.equal(verdict.class, "irreversible", action.kind === "press" ? action.key : action.kind);
+    assert.equal(verdict.effect, "deny", action.kind === "press" ? action.key : action.kind);
+  }
+});
+
 test("domain matching accepts subdomains and rejects lookalikes", async () => {
   const policy = await policyFrom("domains.json", {
     ...defaults,
@@ -304,6 +356,35 @@ test("domain matching accepts subdomains and rejects lookalikes", async () => {
   assert.equal(policy.checkUrl("https://notevil.example/path").effect, "allow");
 });
 
+test("internationalized deny domains match punycode request hosts", async () => {
+  const policy = await policyFrom("idn-domains.json", {
+    ...defaults,
+    denyDomains: ["münchen.test"],
+  });
+  assert.equal(policy.checkUrl("https://münchen.test/").effect, "deny");
+  assert.equal(policy.checkUrl("https://xn--mnchen-3ya.test/").effect, "deny");
+  assert.equal(policy.checkUrl("https://shop.münchen.test/").effect, "deny");
+  assert.equal(policy.checkUrl("https://notmünchen.test/").effect, "allow");
+});
+
+test("malformed domain entries prevent startup", async () => {
+  const wildcard = await writeRules("wildcard-domain.json", {
+    ...defaults,
+    denyDomains: ["*.blocked.test"],
+  });
+  const urlEntry = await writeRules("url-domain.json", {
+    ...defaults,
+    denyDomains: ["https://blocked.test"],
+  });
+  const allowWildcard = await writeRules("allow-wildcard.json", {
+    ...defaults,
+    allowDomains: ["*.example.com"],
+  });
+  await assert.rejects(() => loadPolicy(wildcard), /bare domain|domain/i);
+  await assert.rejects(() => loadPolicy(urlEntry), /bare domain|domain/i);
+  await assert.rejects(() => loadPolicy(allowWildcard), /bare domain|domain/i);
+});
+
 test("a malformed rules file prevents startup", async () => {
   const badJson = await writeRules("bad-json.json", "{");
   const unknownKey = await writeRules("unknown-key.json", { ...defaults, extra: true });
@@ -313,6 +394,15 @@ test("a malformed rules file prevents startup", async () => {
   await assert.rejects(() => loadPolicy(unknownKey), /unknown/i);
   await assert.rejects(() => loadPolicy(badApproval), /approval/i);
   await assert.rejects(() => loadPolicy(badActions), /actions|effect/i);
+});
+
+test("explicit null values in a rules file prevent startup", async () => {
+  const nulls = await writeRules("null-fields.json", { denyDomains: null, dryRun: null });
+  const nullApproval = await writeRules("null-approval.json", { ...defaults, approval: null });
+  const nullAllow = await writeRules("null-allow.json", { ...defaults, allowDomains: null });
+  await assert.rejects(() => loadPolicy(nulls), /invalid|denyDomains|dryRun/i);
+  await assert.rejects(() => loadPolicy(nullApproval), /approval/i);
+  await assert.rejects(() => loadPolicy(nullAllow), /allowDomains/i);
 });
 
 test("each approval level gives the table effects and an override changes only its own class", async () => {

@@ -45,8 +45,8 @@ export class Classifier {
   }
 
   pressClass(target: PageElement, key: string): ActionClass {
-    const pressed = key.trim().toLowerCase();
-    if (this.isButton(target) && (pressed === "enter" || pressed === " " || pressed === "space")) {
+    const pressed = this.normalizeKey(key);
+    if (this.isButton(target) && (pressed === "enter" || pressed === "space")) {
       return this.clickClass(target);
     }
     if (pressed !== "enter") return "input";
@@ -54,6 +54,16 @@ export class Classifier {
       return "input";
     }
     return "irreversible";
+  }
+
+  normalizeKey(key: string): string {
+    if (key === " " || key.endsWith("+ ")) return "space";
+    const parts = key.split("+");
+    const last = parts[parts.length - 1] ?? "";
+    const base = last === " " ? "space" : last.trim().toLowerCase();
+    if (base === "enter" || base === "numpadenter" || base === "return") return "enter";
+    if (base === "space" || base === "spacebar") return "space";
+    return base;
   }
 
   isButton(target: PageElement): boolean {
