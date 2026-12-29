@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Nibble: stop feeding your agent screenshots</title>
+    <meta
+      name="description"
+      content="An open source browser layer for AI agents. It turns web pages into small bites of text. In development."
+    />
+    <meta property="og:title" content="Nibble: stop feeding your agent screenshots" />
+    <meta
+      property="og:description"
+      content="An open source browser layer for AI agents. It turns web pages into small bites of text. In development."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://digitalbubblegum.github.io/nibble/" />
+    <meta property="og:image" content="https://digitalbubblegum.github.io/nibble/social.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="A mouse-shaped bite eating a cluttered web page, with clean text left behind it."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#f8f2f5" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1a0f18" media="(prefers-color-scheme: dark)" />
+    <script>
+      const root = document.documentElement;
+      root.classList.add("js");
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) root.classList.add("play");
+      try {
+        const theme = localStorage.getItem("nibble-theme");
+        if (["light", "dark", "mono"].includes(theme)) root.dataset.theme = theme;
+      } catch {}
+    </script>
+    <link rel="canonical" href="https://digitalbubblegum.github.io/nibble/" />
+    <link rel="alternate" type="text/markdown" href="index.md" title="This page for agents" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="page.js" type="module" onerror="root.classList.remove('js', 'play')"></script>
+    <script src="live.js" type="module"></script>
+  </head>
+  <body>
+    <header class="bar">
+      <span class="logo"
+        ><svg viewBox="0 0 120 120" width="40" height="40" aria-hidden="true">
+          <path
+            d="M24 0H96A24 24 0 0 1 120 24V51.17H106.9A24 24 0 1 0 61.75 53A74 74 0 0 0 19.93 79.44A9 9 0 0 0 27 94H120V96A24 24 0 0 1 96 120H24A24 24 0 0 1 0 96V24A24 24 0 0 1 24 0Z"
+          />
+          <circle cx="62" cy="77" r="6" />
+          <circle cx="27" cy="85" r="9.4" class="nose" /></svg
+        >nibble</span
+      >
+      <fieldset class="themes needs-js">
+        <legend>Theme</legend>
+        <input type="radio" name="theme" value="light" aria-label="Light" title="Light" />
+        <input type="radio" name="theme" value="dark" aria-label="Dark" title="Dark" />
+        <input type="radio" name="theme" value="mono" aria-label="Mono" title="Mono" />
+      </fieldset>
+      <a href="https://github.com/DigitalBubblegum/nibble">GitHub</a>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div>
+          <h1>Stop feeding your agent screenshots.</h1>
+          <p class="lead">
+            Your agent wants to fill in one form. So it photographs the page, squints at it, clicks, and
+            photographs it again. Nibble is a browser layer that hands over the useful bite as text.
+          </p>
+          <p class="actions">
+            <a class="button" href="https://github.com/DigitalBubblegum/nibble">Follow the build on GitHub</a>
+          </p>
+          <p class="status">
+            In development. There is nothing to install yet, so this demo is an illustration.
+          </p>
+        </div>
+
+        <figure>
+          <div class="stage">
+            <div class="page">
+              <p class="url">jobs.example.test/apply</p>
+              <pre><code># Apply: Backend Engineer
+Remote role<span class="wide"> on the payments team</span>.
+
+## About you
+<b>e1</b> text "First name" *
+<b>e2</b> text "Email" *
+<b>e3</b> file "Resume" * (pdf<span class="wide">, docx</span>)
+<b>e4</b> combobox "Country" *
+<b>e5</b> radio "Visa<span class="wide"> sponsorship</span>?" * (Yes | No)
+<b>e6</b> button "Submit<span class="wide"> application</span>"</code></pre>
+            </div>
+            <div class="clutter" aria-hidden="true">
+              <p class="c-ad">LAST CHANCE! Become a Premium Applicant</p>
+              <p class="c-nav"><b>JobbleHut</b><i>Jobs</i><i>Quizzes</i><i>Horoscopes</i><i>Log in</i></p>
+              <div class="c-form">
+                <b>Backend Engineer</b><small>Remote, payments team</small><i>First name</i><i>Email</i
+                ><i>Upload resume</i><i>Country</i><u>Submit</u>
+              </div>
+              <p class="c-video">Is your chair ruining your career?</p>
+              <p class="c-side">WIN a standing desk</p>
+              <p class="c-news"><b>WAIT! Don't go!</b>Get job alerts every nine minutes.<u>Yes please</u></p>
+              <p class="c-chat">Hi! I'm Jobbo. Need help?</p>
+              <p class="c-cookie">
+                <b>We care about your privacy</b><span>So do our 412 partners.</span><u>Accept all</u
+                ><u>Manage 412 choices</u>
+              </p>
+            </div>
+            <div class="teeth"></div>
+            <span class="crumb"></span><span class="crumb"></span><span class="crumb"></span
+            ><span class="crumb"></span><span class="crumb"></span>
+            <svg class="mouse" viewBox="-104 16 124 82" aria-hidden="true">
+              <path
+                d="M20 51.17H-13.1A24 24 0 1 0 -58.25 53A74 74 0 0 0 -100.07 79.44A9 9 0 0 0 -93 94H20Z"
+              />
+              <circle class="eye" cx="-58" cy="77" r="6" />
+              <circle class="nose" cx="-93" cy="85" r="9.4" />
+            </svg>
+          </div>
+          <div class="controls needs-js">
+            <input
+              id="bite"
+              type="range"
+              min="0"
+              max="100"
+              step="any"
+              value="100"
+              aria-label="How much of the page has been eaten"
+            />
+            <button id="replay" type="button">Replay</button>
+          </div>
+        </figure>
+      </section>
+
+      <section class="live" aria-labelledby="live-title">
+        <h2 id="live-title">Watch it get built</h2>
+        <p id="live-summary" role="status">Each piece links to its plan or its code on GitHub.</p>
+        <ul>
+          <li data-feature="00-scaffold" data-state="done">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/00-scaffold/spec.md"
+              >Foundations</a
+            ><span class="what">Tests, checks and practice pages</span><span class="state">Built</span>
+          </li>
+          <li data-feature="01-egress">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/01-egress/spec.md"
+              >Network guard</a
+            ><span class="what">Keeps agents out of private networks</span><span class="state">Planned</span>
+          </li>
+          <li data-feature="02-policy">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/02-policy/spec.md"
+              >Approval rules</a
+            ><span class="what">Decides when to ask you</span><span class="state">Planned</span>
+          </li>
+          <li data-feature="03-reader">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/03-reader/spec.md"
+              >Page reader</a
+            ><span class="what">Reads simple pages without a browser</span><span class="state">Planned</span>
+          </li>
+          <li data-feature="04-snapshot">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/04-snapshot/spec.md"
+              >Snapshot</a
+            ><span class="what">Turns a live page into text</span><span class="state">Planned</span>
+          </li>
+          <li data-feature="05-browser">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/05-browser/spec.md"
+              >Browser</a
+            ><span class="what">Clicks, types and uploads</span><span class="state">Planned</span>
+          </li>
+          <li data-feature="06-vault">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/06-vault/spec.md"
+              >Login vault</a
+            ><span class="what">Keeps your sessions encrypted</span><span class="state">Planned</span>
+          </li>
+          <li data-feature="07-recipes">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/07-recipes/spec.md"
+              >Recipes</a
+            ><span class="what">Records a run and replays it</span><span class="state">Planned</span>
+          </li>
+          <li data-feature="08-handoff">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/08-handoff/spec.md"
+              >Alarm</a
+            ><span class="what">Calls you when a human is needed</span><span class="state">Planned</span>
+          </li>
+          <li data-feature="09-engine">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/09-engine/spec.md"
+              >Engine</a
+            ><span class="what">Connects all the pieces</span><span class="state">Planned</span>
+          </li>
+          <li data-feature="10-cli">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/10-cli/spec.md"
+              >Command line</a
+            ><span class="what">Nibble in your terminal</span><span class="state">Planned</span>
+          </li>
+          <li data-feature="11-mcp">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/11-mcp/spec.md"
+              >MCP server</a
+            ><span class="what">Plugs into your agent</span><span class="state">Planned</span>
+          </li>
+          <li data-feature="12-benchmark">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/12-benchmark/spec.md"
+              >Benchmark</a
+            ><span class="what">Finds out if any of this works</span><span class="state">Planned</span>
+          </li>
+          <li data-feature="13-site">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/13-site/spec.md"
+              >Launch site</a
+            ><span class="what">Real numbers and a real demo</span><span class="state">Planned</span>
+          </li>
+        </ul>
+      </section>
+
+      <section class="how">
+        <h2>One page, three bites</h2>
+        <p>This is the plan. The list above shows how far we've got.</p>
+        <ol>
+          <li>
+            <h3>Read</h3>
+            <p>Nibble opens the page and lists what matters: the content, the fields, the buttons.</p>
+          </li>
+          <li>
+            <h3>Act</h3>
+            <p>
+              The agent fills many fields in one go. Nibble does the clicking and sends back only what
+              changed.
+            </p>
+          </li>
+          <li>
+            <h3>Repeat</h3>
+            <p>
+              A run that worked becomes a recipe. Next time, replay it with new answers and barely any
+              thinking.
+            </p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="leash">
+        <div>
+          <h2>You hold the leash</h2>
+          <p>
+            One file, <code>security.json</code>, will decide how much your agent can do before it has to ask
+            you. At a CAPTCHA, Nibble will stop and make a loud noise until you show up.
+          </p>
+        </div>
+        <dl>
+          <div>
+            <dt>everything</dt>
+            <dd>Asks before every step.</dd>
+          </div>
+          <div>
+            <dt>final</dt>
+            <dd>Works freely, then asks before it submits. This is the default.</dd>
+          </div>
+          <div>
+            <dt>yolo</dt>
+            <dd>Submits without asking. You typed that word yourself.</dd>
+          </div>
+        </dl>
+      </section>
+      <section class="score">
+        <h2>Tokens saved: no&nbsp;idea&nbsp;yet</h2>
+        <p>
+          We think it will be a lot. Thinking isn't measuring, so there is no big number here. Nibble will be
+          tested against screenshots and against the tools that already use text. The results go on this page,
+          including if they're embarrassing.
+        </p>
+      </section>
+      <section class="built">
+        <h2>Built by agents, for agents</h2>
+        <div>
+          <p>
+            AI agents write the code from public specs, one feature each. Each feature has to pass the tests
+            and a review by a different agent. The risky parts wait for a human.
+          </p>
+          <p class="actions">
+            <a href="https://github.com/DigitalBubblegum/nibble/pulls?q=is%3Apr">See what they're building</a>
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/OVERVIEW.md">Read the plan</a>
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <p>Open source under Apache-2.0.</p>
+      <p>Are you an agent? <a href="index.md">Take the markdown.</a></p>
+    </footer>
+  </body>
+</html>

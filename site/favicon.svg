@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Nibble: a page with a mouse-shaped bite taken out of it">
+  <!-- logo.svg redrawn for 16 px: larger ear, eye and nose, tighter margins. -->
+  <style>svg { fill: #2b1426 } @media (prefers-color-scheme: dark) { svg { fill: #f6eaf0 } }</style>
+  <path d="M20 0H100A20 20 0 0 1 120 20V48.79H110.57A27 27 0 1 0 57.84 50.67A78 78 0 0 0 13.57 78.58A12 12 0 0 0 23 98H120V100A20 20 0 0 1 100 120H20A20 20 0 0 1 0 100V20A20 20 0 0 1 20 0Z" />
+  <circle cx="62" cy="79" r="8.5" />
+  <circle cx="23" cy="86" r="12.4" fill="#e3256b" />
+</svg>

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Page eaten: Nibble</title>
+    <meta name="robots" content="noindex" />
+    <!-- GitHub Pages serves this file at any missing address, so links start from the site root. -->
+    <base href="/nibble/" />
+    <script>
+      const root = document.documentElement;
+      try {
+        const theme = localStorage.getItem("nibble-theme");
+        if (["light", "dark", "mono"].includes(theme)) root.dataset.theme = theme;
+      } catch {}
+    </script>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <section class="lost">
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          <path
+            d="M24 0H96A24 24 0 0 1 120 24V51.17H106.9A24 24 0 1 0 61.75 53A74 74 0 0 0 19.93 79.44A9 9 0 0 0 27 94H120V96A24 24 0 0 1 96 120H24A24 24 0 0 1 0 96V24A24 24 0 0 1 24 0Z"
+          />
+          <circle cx="62" cy="77" r="6" />
+          <circle cx="27" cy="85" r="9.4" class="nose" />
+        </svg>
+        <h1>Someone ate this page.</h1>
+        <p>We have a suspect. The rest of the site is still intact.</p>
+        <a class="button" href="./">Back to Nibble</a>
+      </section>
+    </main>
+  </body>
+</html>
