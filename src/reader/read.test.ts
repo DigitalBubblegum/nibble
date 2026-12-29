@@ -115,6 +115,15 @@ test("an app that only loads an external script returns ok: false", async () => 
   assert.match(result.reason, /script/i);
 });
 
+test("an app with a tiny inline config and an external bundle returns ok: false", async () => {
+  const html =
+    '<!doctype html><html><head><title>App</title></head><body><div id=root>Loading...</div><div class=\'cookie\'>We use cookies to improve your experience. By continuing you agree. Manage preferences.</div><script>window.__CFG__={env:"prod",v:2}</script><script src="/bundle.js"></script></body></html>';
+  const result = await read("http://example.test/app-config", htmlEgress(html), checkUrl());
+  assert.equal(result.ok, false);
+  assert.ok(!result.ok);
+  assert.match(result.reason, /script/i);
+});
+
 test("a cookie notice does not hide a script-heavy app", async () => {
   const notice =
     "We use cookies and similar technologies to improve this site. By continuing to browse you agree to our cookie policy, privacy notice and terms of use.";
