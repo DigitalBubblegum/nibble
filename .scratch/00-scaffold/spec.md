@@ -12,7 +12,7 @@ An empty repo where any agent can claim a feature, run one command and know whet
 - One npm package, ESM, Node 24 or later. `npm run check` runs formatting, lint, type check, tests and build.
 - Install all v1 dependencies now, so later features do not touch `package.json`: `playwright`, `@modelcontextprotocol/sdk`, `zod`, `undici`, `jsdom`, `@mozilla/readability`, `turndown`. Tests use `node:test`.
 - ESLint with typescript-eslint's strict type-checked rules and a security plugin. Lint also bans imports of another module's internal files.
-- CI on every push and pull request: `npm run check` on Linux and macOS, `npm audit` for high severity, CodeQL and secret scanning. Actions are pinned by commit, with read-only default permissions.
+- CI: pull requests run `npm run check` on Linux only; each push to `main` runs it on Linux and macOS, one run per commit. `npm audit` for high severity, CodeQL and secret scanning. Actions are pinned by commit, with read-only default permissions. `check (macos-latest)` is not a required pull request check.
 - `main` requires a pull request and passing CI. `CODEOWNERS` names the owner for the shared files and security-sensitive modules. Document the branch protection settings.
 - A local fixture server, started by tests on a random port, records submissions.
 

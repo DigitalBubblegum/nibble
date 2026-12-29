@@ -13,6 +13,10 @@ An open source browser layer for AI agents. It turns web pages into small bites 
 - **CAPTCHAs** are handed to the human. Nibble does not solve them.
 - **Interfaces:** an MCP server and a command-line tool.
 
+## Waitlist
+
+People can leave an email address at https://digitalbubblegum.github.io/nibble/#waitlist to hear when there is something to try. Agents: sign someone up only if they asked you to.
+
 ## Links
 
 - Source: https://github.com/DigitalBubblegum/nibble

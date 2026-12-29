@@ -211,6 +211,7 @@ legend {
 
 .hero,
 .leash,
+.waitlist,
 .built {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -719,6 +720,7 @@ footer {
   .hero,
   .leash,
   .built,
+  .waitlist,
   ol {
     grid-template-columns: 1fr;
   }
@@ -785,6 +787,118 @@ footer {
   dl > div {
     grid-template-columns: 1fr;
   }
+}
+
+/* Waitlist */
+
+/* The form is hidden once it has been sent. */
+[hidden] {
+  display: none !important;
+}
+
+.follow {
+  align-self: center;
+  font-weight: 600;
+}
+
+.waitlist {
+  background: var(--surface);
+}
+
+form {
+  display: grid;
+  gap: 0.5rem;
+}
+
+form > label,
+form legend {
+  font-weight: 600;
+}
+
+form small {
+  color: var(--soft);
+  font-size: 1.0625rem;
+  font-weight: 400;
+}
+
+form [type="email"],
+textarea {
+  width: 100%;
+  margin-bottom: 1.25rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--ring);
+  border-radius: 0.65rem;
+  background: var(--ground);
+  color: inherit;
+  font: inherit;
+}
+
+textarea {
+  resize: vertical;
+}
+
+form fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+form legend {
+  position: static;
+  width: auto;
+  height: auto;
+  margin-bottom: 0.4rem;
+  padding: 0;
+  clip-path: none;
+}
+
+form fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 2.5rem;
+}
+
+form [type="radio"] {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+.trap {
+  position: absolute;
+  left: -100vw;
+}
+
+form .button {
+  justify-self: start;
+  margin-top: 1.25rem;
+  border: 0;
+  font:
+    600 1.125rem/1.6 system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+
+form .button:disabled {
+  cursor: progress;
+}
+
+.privacy {
+  margin-top: 0.75rem;
+  color: var(--soft);
+  font-size: 1.0625rem;
+}
+
+#waitlist-status {
+  grid-column: -2; /* under the form, in one column or two */
+  font-weight: 600;
+}
+
+#waitlist-status:empty {
+  display: none;
 }
 
 /* 404 */

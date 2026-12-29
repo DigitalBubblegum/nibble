@@ -3,7 +3,8 @@
 `main` is protected:
 
 - Changes go through a pull request.
-- Required checks: `check (ubuntu-latest)`, `check (macos-latest)`, `audit`, `analyze`. The branch must be up to date.
+- Required checks: `check (ubuntu-latest)`, `audit`, `analyze`. The branch must be up to date.
+- Pull requests run `check` on Linux only. Each push to `main` runs `check` on Linux and macOS, one run per commit, so a newer merge does not cancel an older run. `check (macos-latest)` is no longer a required pull request check.
 - Rules apply to administrators. Force pushes and deletion are blocked.
 
 Secret scanning and push protection are on.
