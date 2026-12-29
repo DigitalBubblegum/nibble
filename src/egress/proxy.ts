@@ -136,7 +136,7 @@ export class LoopbackProxy {
       socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
       return;
     }
-    const port = url.port !== "" ? Number(url.port) : 443;
+    const port = LoopbackProxy.#connectPort(request.url ?? "", url);
     const pinned = await options.pin(url.hostname, port);
     await new Promise<void>((resolve, reject) => {
       const upstream = connect({ host: pinned.address, port: pinned.port, family: pinned.family }, () => {
@@ -193,6 +193,18 @@ export class LoopbackProxy {
       upstream.on("error", reject);
       request.pipe(upstream);
     });
+  }
+
+  static #connectPort(target: string, url: URL): number {
+    const match = /:(\d+)$/.exec(target);
+    if (match !== null) {
+      const port = Number(match[1]);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error("CONNECT target port is invalid. Use host:port.");
+      }
+      return port;
+    }
+    return url.port !== "" ? Number(url.port) : 443;
   }
 
   static #header(request: IncomingMessage, name: string): string | undefined {

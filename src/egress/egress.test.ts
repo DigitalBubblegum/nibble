@@ -108,7 +108,7 @@ function connectThroughProxy(
   proxyUrl: string,
   target: string,
   headers: Record<string, string> = {},
-): Promise<{ status: number; socket: ReturnType<typeof connect> }> {
+): Promise<{ status: number; socket: ReturnType<typeof connect>; head: string }> {
   const proxy = new URL(proxyUrl);
   return new Promise((resolve, reject) => {
     const socket = connect(Number(proxy.port), proxy.hostname, () => {
@@ -118,8 +118,9 @@ function connectThroughProxy(
     });
     socket.once("error", reject);
     socket.once("data", (chunk: Buffer) => {
-      const status = Number(chunk.toString("utf8").split(" ")[1]);
-      resolve({ status, socket });
+      const head = chunk.toString("utf8");
+      const status = Number(head.split(" ")[1]);
+      resolve({ status, socket, head });
     });
   });
 }
@@ -195,17 +196,31 @@ test("decimal, octal and hex forms of private addresses are refused", async () =
 });
 
 test("a name resolving to one public and one private address is refused", async () => {
-  const lookup: Lookup = () =>
-    Promise.resolve([
+  const cases = [
+    [
       { address: "8.8.8.8", family: 4 },
       { address: "10.0.0.1", family: 4 },
-    ]);
-  const egress = await startEgressWithLookup({ denyDomains: [], allowPrivateHosts: [] }, lookup);
-  try {
-    const message = await refused(egress, "http://mixed.example.test/");
-    assert.match(message, /mixed\.example\.test/);
-  } finally {
-    await egress.close();
+    ],
+    [
+      { address: "10.0.0.1", family: 4 },
+      { address: "8.8.8.8", family: 4 },
+    ],
+    [
+      { address: "8.8.8.8", family: 4 },
+      { address: "1.1.1.1", family: 4 },
+      { address: "192.168.0.1", family: 4 },
+    ],
+  ];
+  for (const records of cases) {
+    const lookup: Lookup = () => Promise.resolve(records);
+    const egress = await startEgressWithLookup({ denyDomains: [], allowPrivateHosts: [] }, lookup);
+    try {
+      const message = await refused(egress, "http://mixed.example.test/");
+      assert.match(message, /mixed\.example\.test/);
+      assert.match(message, /not public/);
+    } finally {
+      await egress.close();
+    }
   }
 });
 
@@ -705,6 +720,51 @@ test("a denied host with a trailing dot names the denyDomains rule", async () =>
     assert.doesNotMatch(message, /Request to .* failed/);
   } finally {
     await egress.close();
+  }
+});
+
+test("CONNECT uses the port in the target", async () => {
+  let hits = 0;
+  const target = await listen((_request, response) => {
+    hits += 1;
+    response.writeHead(200, { "content-type": "text/plain" }).end("reached-target-port");
+  });
+  const host = `127.0.0.1:${String(target.port)}`;
+  const egress = await startEgress({
+    denyDomains: [],
+    allowPrivateHosts: [host, "127.0.0.1:80"],
+  });
+  try {
+    const tunnel = await connectThroughProxy(egress.proxyUrl, host, {
+      "Proxy-Authorization": proxyAuth(egress.proxyUrl),
+    });
+    assert.equal(tunnel.status, 200);
+    const body = await new Promise<string>((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      tunnel.socket.on("data", (chunk: Buffer) => chunks.push(chunk));
+      tunnel.socket.on("error", reject);
+      tunnel.socket.on("end", () => {
+        resolve(Buffer.concat(chunks).toString("utf8"));
+      });
+      tunnel.socket.write(`GET / HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+    });
+    assert.match(body, /reached-target-port/);
+    assert.equal(hits, 1);
+  } finally {
+    await egress.close();
+    await target.close();
+  }
+
+  const port80 = await startEgress({ denyDomains: [], allowPrivateHosts: ["127.0.0.1:80"] });
+  try {
+    const tunnel = await connectThroughProxy(port80.proxyUrl, "127.0.0.1:80", {
+      "Proxy-Authorization": proxyAuth(port80.proxyUrl),
+    });
+    tunnel.socket.destroy();
+    assert.doesNotMatch(tunnel.head, /not public/);
+    assert.doesNotMatch(tunnel.head, /:443/);
+  } finally {
+    await port80.close();
   }
 });
 
