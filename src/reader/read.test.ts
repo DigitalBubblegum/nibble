@@ -278,3 +278,88 @@ test("llms.txt is appended only for the site root", async () => {
   assert.ok(inner.ok);
   assert.doesNotMatch(inner.content, /\[Notes\]\(\/notes\)/);
 });
+
+test("a server-rendered article with many external scripts returns tier http", async () => {
+  const scripts = Array.from(
+    { length: 10 },
+    (_, n) => `<script src="https://cdn${String(n)}.example/a.js" async></script>`,
+  ).join("");
+  const paragraph = "Harbour tides rise and fall along the coast. ".repeat(160);
+  const html = `<!doctype html><html><head><title>Story</title>${scripts}</head><body><article><h1>Story</h1><p>${paragraph}</p></article></body></html>`;
+  const result = await read("http://example.test/story", htmlEgress(html), checkUrl());
+  assert.equal(result.ok, true);
+  assert.ok(result.ok);
+  assert.equal(result.tier, "http");
+  assert.match(result.content, /Harbour tides rise and fall along the coast/);
+});
+
+test("JSON data scripts are not treated as page scripts", async () => {
+  const paragraph = "Harbour tides rise and fall along the coast. ".repeat(160);
+  const payload = JSON.stringify({ page: "x".repeat(9000) });
+  const html = `<!doctype html><html><head><title>Story</title><script id="__NEXT_DATA__" type="application/json">${payload}</script><script type="application/ld+json">{"@type":"Article"}</script></head><body><main><h1>Story</h1><p>${paragraph}</p></main></body></html>`;
+  const result = await read("http://example.test/next-story", htmlEgress(html), checkUrl());
+  assert.equal(result.ok, true);
+  assert.ok(result.ok);
+  assert.equal(result.tier, "http");
+  assert.match(result.content, /Harbour tides rise and fall along the coast/);
+});
+
+test("a refused URL error omits query, fragment and userinfo", async () => {
+  const secret = "SECRET123";
+  const denied = `https://user:${secret}@denied.example/cb?access_token=${secret}#${secret}`;
+  const requested: string[] = [];
+  const egress: Egress = {
+    proxyUrl: "http://127.0.0.1:9",
+    fetch(url) {
+      requested.push(url);
+      return Promise.resolve(new Response(null, { status: 302, headers: { location: denied } }));
+    },
+    close: () => Promise.resolve(),
+  };
+  await assert.rejects(
+    () => read("http://example.test/go", egress, checkUrl()),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.message.includes(secret), false);
+      assert.match(error.message, /denied\.example\/cb/);
+      return true;
+    },
+  );
+  assert.equal(
+    requested.some((url) => url.includes("denied.example")),
+    false,
+  );
+});
+
+test("a denied llms.txt redirect still returns the site root page", async () => {
+  const html =
+    "<!doctype html><title>Home</title><h1>Home page</h1><p>Welcome to the harbour notes site with enough text to read.</p>";
+  const requested: string[] = [];
+  const egress: Egress = {
+    proxyUrl: "http://127.0.0.1:9",
+    fetch(url) {
+      requested.push(url);
+      if (url === "http://example.test/") {
+        return Promise.resolve(new Response(html, { status: 200, headers: { "content-type": "text/html" } }));
+      }
+      if (url === "http://example.test/llms.txt") {
+        return Promise.resolve(
+          new Response(null, { status: 302, headers: { location: "https://denied.example/x" } }),
+        );
+      }
+      return Promise.resolve(
+        new Response("missing", { status: 404, headers: { "content-type": "text/plain" } }),
+      );
+    },
+    close: () => Promise.resolve(),
+  };
+  const result = await read("http://example.test/", egress, checkUrl());
+  assert.equal(result.ok, true);
+  assert.ok(result.ok);
+  assert.equal(result.tier, "http");
+  assert.match(result.content, /Home page/);
+  assert.equal(
+    requested.some((url) => url.includes("denied.example")),
+    false,
+  );
+});
