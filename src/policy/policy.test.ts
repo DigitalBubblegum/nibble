@@ -1,0 +1,437 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import type { Action, ActionClass, Effect, ElementKey, PageElement, PageState, Rules } from "../contracts.ts";
+import { createActionLog, loadPolicy } from "./index.ts";
+
+const PAGE = "https://jobs.example.test/apply?session=MARKER_QUERY#MARKER_FRAG";
+
+let dir: string;
+
+before(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), "nibble-policy-"));
+});
+
+after(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+function key(role: string, label: string): ElementKey {
+  return { role, label, nth: 0, frames: [] };
+}
+
+function element(partial: Partial<PageElement> & Pick<PageElement, "ref" | "key">): PageElement {
+  return partial;
+}
+
+function page(elements: PageElement[], url = PAGE): PageState {
+  return {
+    documentId: "doc-1",
+    url,
+    title: "Apply",
+    content: "form",
+    elements,
+    messages: [],
+  };
+}
+
+async function writeRules(name: string, value: unknown): Promise<string> {
+  const file = path.join(dir, name);
+  await writeFile(file, typeof value === "string" ? value : `${JSON.stringify(value, null, 2)}\n`);
+  return file;
+}
+
+async function policyFrom(name: string, value: unknown) {
+  return loadPolicy(await writeRules(name, value));
+}
+
+const defaults = {
+  approval: "final",
+  actions: {},
+  allowDomains: "any",
+  denyDomains: [],
+  allowPrivateHosts: [],
+  uploadRoots: [] as string[],
+  dryRun: false,
+};
+
+const tableElements = {
+  name: element({ ref: "e1", key: key("textbox", "Full name"), inputType: "text" }),
+  password: element({ ref: "e2", key: key("textbox", "Password"), inputType: "password" }),
+  topic: element({ ref: "e3", key: key("combobox", "Topic"), inputType: "select" }),
+  terms: element({ ref: "e4", key: key("checkbox", "I accept the terms"), inputType: "checkbox" }),
+  message: element({ ref: "e5", key: key("textbox", "Message"), inputType: "textarea" }),
+  search: element({ ref: "e6", key: key("searchbox", "Search"), inputType: "search" }),
+  country: element({ ref: "e7", key: key("combobox", "Country") }),
+  next: element({ ref: "e8", key: key("button", "Next"), inputType: "submit" }),
+  send: element({ ref: "e9", key: key("button", "Send message"), inputType: "submit" }),
+  blank: element({ ref: "e10", key: key("button", ""), inputType: "submit" }),
+  pay: element({ ref: "e11", key: key("button", "Pay now"), inputType: "button" }),
+  apply: element({ ref: "e12", key: key("button", "Apply"), inputType: "button" }),
+  buy: element({ ref: "e13", key: key("button", "Buy"), inputType: "button" }),
+  publish: element({ ref: "e14", key: key("button", "Publish"), inputType: "button" }),
+  remove: element({ ref: "e15", key: key("button", "Delete"), inputType: "button" }),
+  confirm: element({ ref: "e16", key: key("button", "Confirm"), inputType: "button" }),
+  back: element({ ref: "e17", key: key("button", "Back"), inputType: "button" }),
+  resume: element({ ref: "e18", key: key("button", "Resume"), inputType: "file" }),
+};
+
+test("table test covers every rule including Enter in a normal text field", async () => {
+  const uploadRoot = path.join(dir, "uploads-table");
+  await mkdir(uploadRoot, { recursive: true });
+  const inside = path.join(uploadRoot, "resume.pdf");
+  await writeFile(inside, "pdf");
+  const policy = await policyFrom("table-rules.json", { ...defaults, uploadRoots: [uploadRoot] });
+  const state = page(Object.values(tableElements));
+
+  const rows: {
+    name: string;
+    action: Action;
+    class: ActionClass;
+    effect: Effect;
+  }[] = [
+    {
+      name: "goto https is navigate",
+      action: { kind: "goto", url: "https://jobs.example.test/apply" },
+      class: "navigate",
+      effect: "allow",
+    },
+    {
+      name: "goto javascript is denied",
+      action: { kind: "goto", url: "javascript:alert(1)" },
+      class: "navigate",
+      effect: "deny",
+    },
+    {
+      name: "goto file is denied",
+      action: { kind: "goto", url: "file:///etc/passwd" },
+      class: "navigate",
+      effect: "deny",
+    },
+    {
+      name: "fill text is input",
+      action: { kind: "fill", ref: "e1", value: "Sam" },
+      class: "input",
+      effect: "allow",
+    },
+    {
+      name: "fill password is password",
+      action: { kind: "fill", ref: "e2", value: "secret" },
+      class: "password",
+      effect: "deny",
+    },
+    {
+      name: "select is input",
+      action: { kind: "select", ref: "e3", values: ["Support"] },
+      class: "input",
+      effect: "allow",
+    },
+    {
+      name: "check is input",
+      action: { kind: "check", ref: "e4", checked: true },
+      class: "input",
+      effect: "allow",
+    },
+    {
+      name: "click Next submit is click",
+      action: { kind: "click", ref: "e8" },
+      class: "click",
+      effect: "allow",
+    },
+    {
+      name: "click Send message is irreversible",
+      action: { kind: "click", ref: "e9" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "unlabelled button is irreversible",
+      action: { kind: "click", ref: "e10" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "click Pay now is irreversible",
+      action: { kind: "click", ref: "e11" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "click Apply is irreversible",
+      action: { kind: "click", ref: "e12" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "click Buy is irreversible",
+      action: { kind: "click", ref: "e13" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "click Publish is irreversible",
+      action: { kind: "click", ref: "e14" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "click Delete is irreversible",
+      action: { kind: "click", ref: "e15" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "click Confirm is irreversible",
+      action: { kind: "click", ref: "e16" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "click Back is click",
+      action: { kind: "click", ref: "e17" },
+      class: "click",
+      effect: "allow",
+    },
+    {
+      name: "Enter in a normal text field is irreversible",
+      action: { kind: "press", ref: "e1", key: "Enter" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "Enter in a textarea is input",
+      action: { kind: "press", ref: "e5", key: "Enter" },
+      class: "input",
+      effect: "allow",
+    },
+    {
+      name: "Enter in a search box is input",
+      action: { kind: "press", ref: "e6", key: "Enter" },
+      class: "input",
+      effect: "allow",
+    },
+    {
+      name: "Enter in a combobox is input",
+      action: { kind: "press", ref: "e7", key: "Enter" },
+      class: "input",
+      effect: "allow",
+    },
+    {
+      name: "Enter on a submit button is classified as a click",
+      action: { kind: "press", ref: "e9", key: "Enter" },
+      class: "irreversible",
+      effect: "ask",
+    },
+    {
+      name: "Space on Next is classified as a click",
+      action: { kind: "press", ref: "e8", key: "Space" },
+      class: "click",
+      effect: "allow",
+    },
+    {
+      name: "upload inside a root uses the upload effect",
+      action: { kind: "upload", ref: "e18", path: inside },
+      class: "upload",
+      effect: "allow",
+    },
+  ];
+
+  for (const row of rows) {
+    const verdict =
+      row.action.kind === "goto"
+        ? policy.checkUrl(row.action.url)
+        : await policy.checkAction(row.action, state);
+    if (row.action.kind === "goto" && row.effect === "allow") {
+      const actionVerdict = await policy.checkAction(row.action, state);
+      assert.equal(actionVerdict.class, row.class, row.name);
+      assert.equal(actionVerdict.effect, row.effect, row.name);
+    }
+    assert.equal(verdict.class, row.class, row.name);
+    assert.equal(verdict.effect, row.effect, row.name);
+  }
+});
+
+test("upload is denied for ../ paths and for a symlink that leads outside a root", async () => {
+  const root = path.join(dir, "upload-root");
+  const outside = path.join(dir, "outside");
+  await mkdir(root, { recursive: true });
+  await mkdir(outside, { recursive: true });
+  const secret = path.join(outside, "secret.txt");
+  await writeFile(secret, "secret");
+  const traversal = path.join(root, "..", "outside", "secret.txt");
+  const link = path.join(root, "escape.txt");
+  await symlink(secret, link);
+  const policy = await policyFrom("upload-rules.json", { ...defaults, uploadRoots: [root] });
+  const state = page([tableElements.resume]);
+
+  const escaped = await policy.checkAction({ kind: "upload", ref: "e18", path: traversal }, state);
+  assert.equal(escaped.effect, "deny");
+  assert.equal(escaped.class, "upload");
+
+  const linked = await policy.checkAction({ kind: "upload", ref: "e18", path: link }, state);
+  assert.equal(linked.effect, "deny");
+  assert.equal(await realpath(link), await realpath(secret));
+});
+
+test("dryRun denies submit even when irreversible is allow", async () => {
+  const policy = await policyFrom("dry-run.json", {
+    ...defaults,
+    dryRun: true,
+    actions: { irreversible: "allow" },
+  });
+  const state = page([tableElements.send]);
+  const verdict = await policy.checkAction({ kind: "click", ref: "e9" }, state);
+  assert.equal(verdict.class, "irreversible");
+  assert.equal(verdict.effect, "deny");
+});
+
+test("domain matching accepts subdomains and rejects lookalikes", async () => {
+  const policy = await policyFrom("domains.json", {
+    ...defaults,
+    allowDomains: ["example.com", "notevil.example"],
+    denyDomains: ["evil.example"],
+  });
+
+  assert.equal(policy.checkUrl("https://example.com/path").effect, "allow");
+  assert.equal(policy.checkUrl("https://www.example.com/path").effect, "allow");
+  assert.equal(policy.checkUrl("https://a.b.example.com/path").effect, "allow");
+  assert.equal(policy.checkUrl("https://notexample.com/path").effect, "deny");
+  assert.equal(policy.checkUrl("https://example.com.evil.test/path").effect, "deny");
+  assert.equal(policy.checkUrl("https://evil.example/path").effect, "deny");
+  assert.equal(policy.checkUrl("https://sub.evil.example/path").effect, "deny");
+  assert.equal(policy.checkUrl("https://notevil.example/path").effect, "allow");
+});
+
+test("a malformed rules file prevents startup", async () => {
+  const badJson = await writeRules("bad-json.json", "{");
+  const unknownKey = await writeRules("unknown-key.json", { ...defaults, extra: true });
+  const badApproval = await writeRules("bad-approval.json", { ...defaults, approval: "maybe" });
+  const badActions = await writeRules("bad-actions.json", { ...defaults, actions: { upload: "maybe" } });
+  await assert.rejects(() => loadPolicy(badJson), /invalid|malformed|json/i);
+  await assert.rejects(() => loadPolicy(unknownKey), /unknown/i);
+  await assert.rejects(() => loadPolicy(badApproval), /approval/i);
+  await assert.rejects(() => loadPolicy(badActions), /actions|effect/i);
+});
+
+test("each approval level gives the table effects and an override changes only its own class", async () => {
+  const expected: Record<string, Rules["actions"]> = {
+    everything: {
+      navigate: "ask",
+      input: "ask",
+      click: "ask",
+      upload: "ask",
+      irreversible: "ask",
+      password: "deny",
+    },
+    final: {
+      navigate: "allow",
+      input: "allow",
+      click: "allow",
+      upload: "allow",
+      irreversible: "ask",
+      password: "deny",
+    },
+    yolo: {
+      navigate: "allow",
+      input: "allow",
+      click: "allow",
+      upload: "allow",
+      irreversible: "allow",
+      password: "deny",
+    },
+  };
+
+  for (const [approval, actions] of Object.entries(expected)) {
+    const policy = await policyFrom(`${approval}.json`, { ...defaults, approval });
+    assert.deepEqual(policy.rules.actions, actions, approval);
+  }
+
+  const overridden = await policyFrom("override.json", {
+    ...defaults,
+    approval: "final",
+    actions: { upload: "ask" },
+  });
+  assert.deepEqual(overridden.rules.actions, { ...expected.final, upload: "ask" });
+});
+
+test("yolo still refuses a denied domain, a private address and an upload outside uploadRoots, and prints its warning", async () => {
+  const root = path.join(dir, "yolo-root");
+  await mkdir(root, { recursive: true });
+  const outside = path.join(dir, "yolo-outside.txt");
+  await writeFile(outside, "nope");
+
+  const warnings: string[] = [];
+  const original = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(String).join(" "));
+  };
+  try {
+    const policy = await policyFrom("yolo.json", {
+      ...defaults,
+      approval: "yolo",
+      denyDomains: ["blocked.test"],
+      uploadRoots: [root],
+    });
+    assert.match(warnings.join("\n"), /yolo/i);
+    assert.equal(policy.checkUrl("https://blocked.test/app").effect, "deny");
+    assert.equal(policy.checkUrl("https://ads.blocked.test/app").effect, "deny");
+    assert.equal(policy.checkUrl("http://127.0.0.1/").effect, "deny");
+    assert.equal(policy.checkUrl("http://169.254.169.254/latest/meta-data/").effect, "deny");
+    assert.equal(policy.checkUrl("http://[::1]/").effect, "deny");
+    assert.equal(policy.checkUrl("http://10.0.0.1/").effect, "deny");
+    const state = page([tableElements.resume, tableElements.send]);
+    const upload = await policy.checkAction({ kind: "upload", ref: "e18", path: outside }, state);
+    assert.equal(upload.effect, "deny");
+    const submit = await policy.checkAction({ kind: "click", ref: "e9" }, state);
+    assert.equal(submit.effect, "allow");
+  } finally {
+    console.warn = original;
+  }
+});
+
+test("after filling a field with a unique marker, the marker is absent from the log", async () => {
+  const marker = `MARKER_${String(Date.now())}_UNIQUE_VALUE`;
+  const logFile = path.join(dir, "actions.jsonl");
+  const log = createActionLog(logFile);
+  const policy = await loadPolicy(path.join(dir, "missing-security.json"));
+  const state = page([tableElements.name]);
+  const action: Action = { kind: "fill", ref: "e1", value: marker };
+  const verdict = await policy.checkAction(action, state);
+  assert.equal(verdict.effect, "allow");
+
+  await log.append({
+    session: "s1",
+    event: "action",
+    url: `https://jobs.example.test/apply?token=${marker}#${marker}`,
+    action: "fill",
+    target: tableElements.name.key,
+    effect: verdict.effect,
+    ok: true,
+    detail: "filled Full name",
+  });
+
+  const written = await readFile(logFile, "utf8");
+  assert.equal(written.includes(marker), false);
+  const line = JSON.parse(written.trim()) as { url: string; timestamp?: string; target?: ElementKey };
+  assert.equal(line.url, "https://jobs.example.test/apply");
+  assert.equal(typeof line.timestamp, "string");
+  assert.deepEqual(line.target, tableElements.name.key);
+  assert.equal((await stat(logFile)).mode & 0o777, 0o600);
+});
+
+test("missing rules file uses defaults", async () => {
+  const policy = await loadPolicy(path.join(dir, "does-not-exist.json"));
+  assert.equal(policy.rules.dryRun, false);
+  assert.equal(policy.rules.allowDomains, "any");
+  assert.deepEqual(policy.rules.denyDomains, []);
+  assert.deepEqual(policy.rules.actions, {
+    navigate: "allow",
+    input: "allow",
+    click: "allow",
+    upload: "allow",
+    irreversible: "ask",
+    password: "deny",
+  });
+});
