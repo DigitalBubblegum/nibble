@@ -132,9 +132,9 @@ export class Reader {
   }
 
   private fromHtml(html: string, url: string): ReadResult {
-    const scriptChars = this.scriptLength(html);
     const dom = new JSDOM(html, { url });
     const { document } = dom.window;
+    const scriptChars = this.scriptLength(document);
     this.stripHidden(document, dom.window);
     this.stripNoise(document);
     this.absolutize(document, url);
@@ -165,10 +165,10 @@ export class Reader {
     return { ok: true, tier: "http", url, title: article?.title?.trim() || title, content };
   }
 
-  private scriptLength(html: string): number {
+  private scriptLength(document: Document): number {
     let total = 0;
-    for (const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
-      total += match[1]?.length ?? 0;
+    for (const script of document.querySelectorAll("script")) {
+      total += script.textContent.length;
     }
     return total;
   }
