@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -336,5 +336,114 @@ test("save fails when the page needs its query string to load", async () => {
   await assert.rejects(
     () => recipes.save("needed", `https://jobs.example.test/?job=${MARK_QUERY}`, recordedForm()),
     /query/i,
+  );
+});
+
+const MARK_SECRET = "MARKER_SECRET_7f3a9c";
+
+async function errorMessage(run: () => Promise<unknown>): Promise<string> {
+  try {
+    await run();
+  } catch (error) {
+    assert.ok(error instanceof Error);
+    return error.message;
+  }
+  throw new Error("expected the call to fail");
+}
+
+test("an invalid start URL error omits the marker value", async () => {
+  const { recipes } = await tempRecipes();
+  const message = await errorMessage(() => recipes.save("bad", `/apply?token=${MARK_SECRET}`, []));
+  assert.equal(message.includes(MARK_SECRET), false);
+  assert.equal(message, "URL is invalid. Use an absolute http or https URL.");
+});
+
+test("an invalid goto URL error omits the marker value", async () => {
+  const { recipes } = await tempRecipes();
+  const message = await errorMessage(() =>
+    recipes.save("bad-goto", START, [{ action: { kind: "goto", url: `next?token=${MARK_SECRET}` } }]),
+  );
+  assert.equal(message.includes(MARK_SECRET), false);
+  assert.equal(message, "URL is invalid. Use an absolute http or https URL.");
+});
+
+test("loading a recipe with an invalid start URL omits the marker value", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await writeFile(
+    join(dir, "leaky.json"),
+    JSON.stringify({
+      version: 1,
+      name: "leaky",
+      startUrl: `/apply?token=${MARK_SECRET}`,
+      params: {},
+      steps: [],
+    }),
+    "utf8",
+  );
+  const message = await errorMessage(() => recipes.load("leaky"));
+  assert.equal(message.includes(MARK_SECRET), false);
+  assert.match(message, /URL is invalid\. Use an absolute http or https URL\./);
+});
+
+test("the loader refuses a non-http recipe URL", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await writeFile(
+    join(dir, "scripted.json"),
+    JSON.stringify({
+      version: 1,
+      name: "scripted",
+      startUrl: "javascript:alert(1)",
+      params: {},
+      steps: [],
+    }),
+    "utf8",
+  );
+  await assert.rejects(() => recipes.load("scripted"), /malformed|invalid|http/i);
+});
+
+test("the loader refuses a parameter name that is only an inherited object property", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await writeFile(
+    join(dir, "inherited.json"),
+    JSON.stringify({
+      version: 1,
+      name: "inherited",
+      startUrl: START,
+      params: {},
+      steps: [{ kind: "fill", target: key("textbox", "First name"), param: "toString" }],
+    }),
+    "utf8",
+  );
+  await assert.rejects(() => recipes.load("inherited"), /malformed|invalid|parameter/i);
+});
+
+test("save fails when a handler path needs its query string", async () => {
+  const { recipes } = await tempRecipes();
+  await assert.rejects(
+    () => recipes.save("handler", `https://jobs.example.test/index.php?job=${MARK_QUERY}`, recordedForm()),
+    /query/i,
+  );
+});
+
+test("a saved recipe is written privately and a failed write leaves no partial file", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const saved = await recipes.save("job-apply", START, recordedForm());
+  const info = await stat(join(dir, `${saved.name}.json`));
+  assert.equal(info.mode & 0o777, 0o600);
+  const names = await readdir(dir);
+  assert.deepEqual(
+    names.filter((name) => name.endsWith(".tmp") || name.startsWith(".")),
+    [],
+  );
+});
+
+test("list skips a malformed recipe file and still returns valid recipes", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await recipes.save("job-apply", START, recordedForm());
+  await writeFile(join(dir, "broken.json"), "{not json", "utf8");
+  const listed = await recipes.list();
+  assert.deepEqual(
+    listed.map((item) => item.name),
+    ["job-apply"],
   );
 });

@@ -1,4 +1,5 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { chmod, link, mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   Action,
@@ -31,9 +32,8 @@ export class RecipeStore implements Recipes {
     const taken = new Set(await this.recipeNames());
     const unique = this.names.uniqueRecipeName(name, taken);
     const recipe = this.recorder.record(unique, startUrl, steps);
-    const path = this.path(unique);
     try {
-      await writeFile(path, this.files.stringify(recipe), { encoding: "utf8", flag: "wx" });
+      await this.writeAtomic(this.path(unique), this.files.stringify(recipe));
     } catch (error) {
       if (this.isExists(error)) return this.save(name, startUrl, steps);
       throw error;
@@ -60,8 +60,12 @@ export class RecipeStore implements Recipes {
     const names = await this.recipeNames();
     const recipes: Pick<Recipe, "name" | "startUrl" | "params">[] = [];
     for (const name of names.sort()) {
-      const recipe = await this.load(name);
-      recipes.push({ name: recipe.name, startUrl: recipe.startUrl, params: recipe.params });
+      try {
+        const recipe = await this.load(name);
+        recipes.push({ name: recipe.name, startUrl: recipe.startUrl, params: recipe.params });
+      } catch {
+        // A damaged file must not hide the recipes that still load.
+      }
     }
     return recipes;
   }
@@ -87,10 +91,23 @@ export class RecipeStore implements Recipes {
     return join(this.directory, `${name}.json`);
   }
 
+  private async writeAtomic(path: string, body: string): Promise<void> {
+    const temporary = join(this.directory, `.${randomBytes(8).toString("hex")}.tmp`);
+    try {
+      await writeFile(temporary, body, { encoding: "utf8", flag: "wx", mode: 0o600 });
+      await chmod(temporary, 0o600);
+      await link(temporary, path);
+    } finally {
+      await unlink(temporary).catch(() => undefined);
+    }
+  }
+
   private async recipeNames(): Promise<string[]> {
     try {
       const entries = await readdir(this.directory);
-      return entries.filter((entry) => entry.endsWith(".json")).map((entry) => entry.slice(0, -5));
+      return entries
+        .filter((entry) => entry.endsWith(".json") && !entry.startsWith("."))
+        .map((entry) => entry.slice(0, -5));
     } catch (error) {
       if (this.isMissing(error)) return [];
       throw error;

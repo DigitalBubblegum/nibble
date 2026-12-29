@@ -70,8 +70,8 @@ export class Replay {
   private checkParams(recipe: Recipe, params: Record<string, ParamValue>): string | undefined {
     const expected = Object.keys(recipe.params);
     const given = Object.keys(params);
-    const missing = expected.filter((name) => !(name in params));
-    const unknown = given.filter((name) => !(name in recipe.params));
+    const missing = expected.filter((name) => !Object.hasOwn(params, name));
+    const unknown = given.filter((name) => !Object.hasOwn(recipe.params, name));
     if (missing.length > 0 || unknown.length > 0) {
       return `Bad parameters. Expected: ${expected.join(", ") || "(none)"}.`;
     }

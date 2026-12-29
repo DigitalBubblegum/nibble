@@ -10,7 +10,7 @@ export class Recorder {
     this.names.assertRecipeName(name);
     const cleanedStart = this.urls.stripQuery(startUrl);
     const kept = this.keepLastSets(steps);
-    const params: Record<string, string> = {};
+    const params = Object.create(null) as Record<string, string>;
     const taken = new Set<string>();
     const recipeSteps: RecipeStep[] = [];
 

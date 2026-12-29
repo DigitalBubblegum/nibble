@@ -38,7 +38,7 @@ export class RecipeFile {
 
   private params(value: unknown): Record<string, string> {
     const raw = this.record(value, "params");
-    const params: Record<string, string> = {};
+    const params = Object.create(null) as Record<string, string>;
     for (const [name, label] of Object.entries(raw)) {
       if (typeof label !== "string") throw this.invalid(`parameter ${name} must map to a label`);
       params[name] = label;
@@ -72,7 +72,7 @@ export class RecipeFile {
     if (typeof raw.param !== "string" || raw.param === "") {
       throw this.invalid(`step ${String(index + 1)} needs a parameter name`);
     }
-    if (!(raw.param in params)) {
+    if (!Object.hasOwn(params, raw.param)) {
       throw this.invalid(`step ${String(index + 1)} refers to unknown parameter ${raw.param}`);
     }
     if (raw.kind === "fill" || raw.kind === "select" || raw.kind === "check" || raw.kind === "upload") {
@@ -109,7 +109,13 @@ export class RecipeFile {
   }
 
   private storedUrl(url: string): string {
-    const parsed = this.urls.parse(url);
+    let parsed: URL;
+    try {
+      parsed = this.urls.httpUrl(url);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("URL is invalid.")) throw error;
+      throw this.invalid("stored URLs must be http or https");
+    }
     if (parsed.search !== "" || parsed.hash !== "") {
       throw this.invalid("stored URLs must not include a query string or hash");
     }
