@@ -781,3 +781,136 @@ test("an offscreen alert is excluded from messages", async () => {
   assert.equal(state.messages.includes("HIDDEN-OFFSCREEN-ALERT"), false);
   assert.equal(render(state, browserOptions).includes("HIDDEN-OFFSCREEN-ALERT"), false);
 });
+
+test("a required field below a scrollable fold is captured", async () => {
+  await page.setContent(`<!doctype html>
+    <html lang="en">
+      <head><title>Scroll dialog</title></head>
+      <body>
+        <div style="height:200px;overflow-y:auto">
+          <label>First name <input required /></label>
+          <div style="height:600px"></div>
+          <label>Email <input type="email" required /></label>
+          <p>Please confirm your application</p>
+          <button>Submit</button>
+        </div>
+      </body>
+    </html>`);
+  const { state } = await createSnapshotter().capture(page);
+  const rendered = render(state, browserOptions);
+  assert.ok(state.elements.some((element) => element.key.label.includes("First name") && element.required));
+  assert.ok(state.elements.some((element) => element.key.label.includes("Email") && element.required));
+  assert.ok(state.elements.some((element) => element.key.label.includes("Submit")));
+  assert.match(state.content, /Please confirm your application/);
+  assert.match(rendered, /Email/);
+  assert.match(rendered, /Please confirm your application/);
+});
+
+test("controls and nested frames under a hidden iframe are absent", async () => {
+  await page.setContent(`<!doctype html>
+    <html lang="en">
+      <head><title>Hidden frames</title></head>
+      <body>
+        <p>Parent visible</p>
+        <iframe style="opacity:0" srcdoc="<p>FRAME-P</p><button>FRAME-BUTTON</button>"></iframe>
+        <iframe style="position:absolute;left:-9999px" srcdoc="<button>OFFSCREEN-FRAME-BUTTON</button>"></iframe>
+        <iframe aria-hidden="true" srcdoc="<button>ARIA-FRAME-BUTTON</button>"></iframe>
+        <iframe style="opacity:0" srcdoc="<iframe srcdoc='<p>NESTED-P</p><div role=alert>NESTED-ALERT</div><button>NESTED-BUTTON</button>'></iframe>"></iframe>
+      </body>
+    </html>`);
+  await page.locator("iframe").first().waitFor();
+  const { state } = await createSnapshotter().capture(page);
+  const blob = `${JSON.stringify(state)}\n${render(state, browserOptions)}`;
+  assert.match(blob, /Parent visible/);
+  for (const hidden of [
+    "FRAME-P",
+    "FRAME-BUTTON",
+    "OFFSCREEN-FRAME-BUTTON",
+    "ARIA-FRAME-BUTTON",
+    "NESTED-P",
+    "NESTED-ALERT",
+    "NESTED-BUTTON",
+  ]) {
+    assert.equal(blob.includes(hidden), false, hidden);
+  }
+});
+
+test("radios with the same name stay separate across forms and shadow roots", async () => {
+  await page.setContent(`<!doctype html>
+    <html lang="en">
+      <head><title>Radio scope</title></head>
+      <body>
+        <form>
+          <label><input type="radio" name="type" value="home" /> Home</label>
+          <label><input type="radio" name="type" value="work" /> Work</label>
+        </form>
+        <form>
+          <label><input type="radio" name="type" value="home2" /> Home2</label>
+          <label><input type="radio" name="type" value="work2" /> Work2</label>
+        </form>
+        <div id="one"></div>
+        <div id="two"></div>
+      </body>
+    </html>`);
+  await page.evaluate(() => {
+    for (const id of ["one", "two"]) {
+      const host = document.querySelector(`#${id}`);
+      if (!host) continue;
+      const root = host.attachShadow({ mode: "open" });
+      root.innerHTML = `<label><input type="radio" name="plan" value="a" /> ${id}-A</label>
+        <label><input type="radio" name="plan" value="b" /> ${id}-B</label>`;
+    }
+    const forms = document.querySelectorAll("form");
+    const first = forms[0]?.querySelector<HTMLInputElement>('input[value="home"]');
+    const second = forms[1]?.querySelector<HTMLInputElement>('input[value="work2"]');
+    if (first) first.checked = true;
+    if (second) second.checked = true;
+  });
+  const { state } = await createSnapshotter().capture(page);
+  const radios = state.elements.filter((element) => element.key.role === "radio");
+  assert.equal(radios.length, 4);
+  const formRadios = radios.filter((element) => (element.options ?? []).includes("Home"));
+  assert.equal(formRadios.length, 1);
+  assert.deepEqual(formRadios[0]?.options, ["Home", "Work"]);
+  assert.equal(formRadios[0]?.value, "Home");
+  const secondForm = radios.find((element) => (element.options ?? []).includes("Work2"));
+  assert.ok(secondForm);
+  assert.deepEqual(secondForm.options, ["Home2", "Work2"]);
+  assert.equal(secondForm.value, "Work2");
+  assert.equal(
+    radios.some(
+      (element) => (element.options ?? []).includes("one-A") && (element.options ?? []).includes("two-A"),
+    ),
+    false,
+  );
+});
+
+test("referenced password inputs never contribute their value to names", async () => {
+  const secret = "nibble-marker-pw-not-real";
+  await page.setContent(`<!doctype html>
+    <html lang="en">
+      <head><title>Named fields</title></head>
+      <body>
+        <input id="pw" type="password" value="${secret}" />
+        <input aria-labelledby="pw" />
+        <button aria-labelledby="pw">Go</button>
+        <fieldset aria-labelledby="pw">
+          <label><input type="checkbox" /> Agree</label>
+        </fieldset>
+        <input aria-describedby="pw" aria-label="Notes" />
+      </body>
+    </html>`);
+  const snapshotter = createSnapshotter();
+  const fromAttribute = await snapshotter.capture(page);
+  const attributeBlob = `${JSON.stringify(fromAttribute.state)}\n${render(fromAttribute.state, browserOptions)}`;
+  assert.equal(attributeBlob.includes(secret), false);
+
+  await page.locator("#pw").fill("");
+  await page.locator("#pw").fill(secret);
+  const typed = await snapshotter.capture(page);
+  const typedBlob = `${JSON.stringify(typed.state)}\n${render(typed.state, browserOptions)}\n${renderDiff(fromAttribute.state, typed.state, browserOptions)}`;
+  assert.equal(typedBlob.includes(secret), false);
+  const password = typed.state.elements.find((element) => element.inputType === "password");
+  assert.ok(password);
+  assert.equal(password.value, "••••");
+});

@@ -1,7 +1,14 @@
 import type { ElementHandle, Frame, Page } from "playwright";
 import type { ElementKey, PageElement, Ref } from "../contracts.ts";
-import { alertTexts, contentLines, frameElementShown, inspectElement, installShown } from "./dom.ts";
-import { contentLine, escapeText } from "./text.ts";
+import {
+  alertTexts,
+  contentLines,
+  frameElementShown,
+  inspectElement,
+  installShown,
+  passwordSecrets,
+} from "./dom.ts";
+import { contentLine, escapeText, maskSecrets } from "./text.ts";
 
 const INTERACTIVE = new Set([
   "button",
@@ -47,6 +54,8 @@ export interface RawControl {
   accept?: string[];
   choice?: string;
   fieldName?: string;
+  formScope?: string;
+  rootScope?: string;
 }
 
 export interface CaptureResult {
@@ -59,22 +68,46 @@ export interface CaptureResult {
 }
 
 export async function capturePage(page: Page): Promise<CaptureResult> {
+  const secrets = await collectSecrets(page);
   const tree = parseNodes(await page.ariaSnapshotJSON({ mode: "ai" }));
   const found: RawControl[] = [];
-  await walk(page, tree, undefined, found);
+  await walk(page, tree, undefined, found, secrets);
   const [documentId, content, messages] = await Promise.all([
     documentIdOf(page),
-    pageContent(page),
-    pageMessages(page),
+    pageContent(page, secrets),
+    pageMessages(page, secrets),
   ]);
   return {
     documentId,
-    url: page.url(),
-    title: await page.title(),
+    url: maskSecrets(page.url(), secrets),
+    title: maskSecrets(await page.title(), secrets),
     content,
     messages,
-    controls: groupChoices(found),
+    controls: groupChoices(found).map((control) => maskControl(control, secrets)),
   };
+}
+
+async function collectSecrets(page: Page): Promise<string[]> {
+  const secrets: string[] = [];
+  for (const frame of page.frames()) {
+    const found = await frame.evaluate(passwordSecrets).catch(() => [] as string[]);
+    secrets.push(...found);
+  }
+  return secrets;
+}
+
+function maskControl(control: RawControl, secrets: readonly string[]): RawControl {
+  const masked: RawControl = {
+    ...control,
+    label: maskSecrets(control.label, secrets),
+    frames: control.frames.map((frame) => maskSecrets(frame, secrets)),
+  };
+  if (control.group) masked.group = maskSecrets(control.group, secrets);
+  if (control.value) masked.value = maskSecrets(control.value, secrets);
+  if (control.options) masked.options = control.options.map((option) => maskSecrets(option, secrets));
+  if (control.accept) masked.accept = control.accept.map((item) => maskSecrets(item, secrets));
+  if (control.choice) masked.choice = maskSecrets(control.choice, secrets);
+  return masked;
 }
 
 export function assignRefs(
@@ -153,11 +186,12 @@ async function walk(
   nodes: AriaNode[],
   group: string | undefined,
   found: RawControl[],
+  secrets: readonly string[],
 ): Promise<void> {
   for (const node of nodes) {
     const nextGroup = node.role === "group" || node.role === "radiogroup" ? (node.name ?? group) : group;
     if (node.role && INTERACTIVE.has(node.role) && node.ref) {
-      const control = await readControl(page, node, nextGroup);
+      const control = await readControl(page, node, nextGroup, secrets);
       if (control) found.push(control);
     }
     if (!node.children) continue;
@@ -166,7 +200,7 @@ async function walk(
       const parsed = parseNode(child);
       if (parsed) childNodes.push(parsed);
     }
-    await walk(page, childNodes, nextGroup, found);
+    await walk(page, childNodes, nextGroup, found, secrets);
   }
 }
 
@@ -174,23 +208,28 @@ async function readControl(
   page: Page,
   node: AriaNode,
   group: string | undefined,
+  secrets: readonly string[],
 ): Promise<RawControl | undefined> {
   const ariaRef = node.ref;
   if (!ariaRef) return undefined;
   const handle = await page.getByRef(ariaRef).elementHandle();
   const owner = await handle.ownerFrame();
+  if (owner && !(await frameShown(owner))) return undefined;
   if (owner) await owner.evaluate(installShown);
   const info = await handle.evaluate(inspectElement);
   if (info.type === "hidden" || !info.visible) return undefined;
 
   const frame = await handle.ownerFrame();
   const frames = frame ? framePath(frame) : [];
-  const choice = escapeText(node.name ?? "");
+  const rawName = info.safeName || (node.name ?? "");
+  const choice = escapeText(maskSecrets(rawName, secrets));
   const role = roleOf(node.role ?? "button", info.tag, info.type);
   const label = choice;
   const control: RawControl = { handle, role, label, frames };
-  if (group) control.group = escapeText(group);
-  else if (info.legend) control.group = escapeText(info.legend);
+  if (info.formScope) control.formScope = info.formScope;
+  if (info.rootScope) control.rootScope = info.rootScope;
+  if (group) control.group = escapeText(maskSecrets(group, secrets));
+  else if (info.legend) control.group = escapeText(maskSecrets(info.legend, secrets));
   if (node.required || info.required) control.required = true;
   if (node.disabled || info.disabled) control.disabled = true;
   if (info.type) control.inputType = info.type;
@@ -250,9 +289,10 @@ function groupChoices(found: RawControl[]): RawControl[] {
   const radioAt = new Map<string, number>();
   for (const control of found) {
     if (control.role === "radio") {
+      const scope = `${control.frames.join(">")}\0${control.rootScope ?? ""}\0${control.formScope ?? ""}`;
       const key = control.fieldName
-        ? `${control.frames.join(">")}\0name:${control.fieldName}`
-        : `${control.frames.join(">")}\0${control.group ?? control.label}`;
+        ? `${scope}\0name:${control.fieldName}`
+        : `${scope}\0${control.group ?? control.label}`;
       const existing = radioAt.get(key);
       if (existing === undefined) {
         radioAt.set(key, grouped.length);
@@ -297,7 +337,7 @@ async function documentIdOf(page: Page): Promise<string> {
   return `${origin}:${page.url()}`;
 }
 
-async function pageContent(page: Page): Promise<string> {
+async function pageContent(page: Page, secrets: readonly string[]): Promise<string> {
   const chunks: string[] = [];
   for (const frame of page.frames()) {
     if (!(await frameShown(frame))) continue;
@@ -305,31 +345,35 @@ async function pageContent(page: Page): Promise<string> {
     const lines = await frame.evaluate(contentLines).catch(() => [] as string[]);
     chunks.push(...lines);
   }
-  const title = await page.title();
+  const title = maskSecrets(await page.title(), secrets);
   return chunks
-    .map((line) => contentLine(line))
+    .map((line) => contentLine(maskSecrets(line, secrets)))
     .filter((line) => line.length > 0 && line !== `# ${escapeText(title)}`)
     .join("\n");
 }
 
-async function pageMessages(page: Page): Promise<string[]> {
+async function pageMessages(page: Page, secrets: readonly string[]): Promise<string[]> {
   const messages: string[] = [];
   for (const frame of page.frames()) {
     if (!(await frameShown(frame))) continue;
     await frame.evaluate(installShown);
     const found = await frame.evaluate(alertTexts).catch(() => [] as string[]);
-    messages.push(...found.map((text) => escapeText(text)));
+    messages.push(...found.map((text) => escapeText(maskSecrets(text, secrets))));
   }
   return messages;
 }
 
 async function frameShown(frame: Frame): Promise<boolean> {
-  if (!frame.parentFrame()) return true;
-  const owner = await frame.frameElement().catch(() => null);
-  if (!owner) return false;
-  const parent = frame.parentFrame();
-  if (parent) await parent.evaluate(installShown);
-  const shown = await owner.evaluate(frameElementShown);
-  await owner.dispose();
-  return shown;
+  let current: Frame | null = frame;
+  while (current?.parentFrame()) {
+    const owner = await current.frameElement().catch(() => null);
+    if (!owner) return false;
+    const parent = current.parentFrame();
+    if (parent) await parent.evaluate(installShown);
+    const shown = await owner.evaluate(frameElementShown);
+    await owner.dispose();
+    if (!shown) return false;
+    current = parent;
+  }
+  return true;
 }

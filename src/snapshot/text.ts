@@ -29,3 +29,10 @@ export function contentLine(value: string): string {
 export function tokens(value: string): number {
   return value.length / 4;
 }
+
+export function maskSecrets(value: string, secrets: readonly string[]): string {
+  let text = value;
+  const ordered = [...secrets].filter((secret) => secret.length > 0).sort((a, b) => b.length - a.length);
+  for (const secret of ordered) text = text.split(secret).join("••••");
+  return text;
+}
