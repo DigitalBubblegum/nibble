@@ -24,6 +24,8 @@ import { HandoffService, REOPEN_LIMIT } from "./handoff.ts";
 import { createHandoff } from "./index.ts";
 
 let server: FixtureServer;
+/** A second site, for redirects away from the blocked page. */
+let otherServer: FixtureServer;
 let egress: Egress;
 let pool: BrowserPool;
 let files: string;
@@ -43,8 +45,8 @@ function checkUrl(): Verdict {
 }
 
 before(async () => {
-  server = await startFixtureServer();
-  egress = await startEgress({ denyDomains: [], allowPrivateHosts: [server.host] });
+  [server, otherServer] = await Promise.all([startFixtureServer(), startFixtureServer()]);
+  egress = await startEgress({ denyDomains: [], allowPrivateHosts: [server.host, otherServer.host] });
   pool = await startBrowser(egress, checkUrl);
   headlessForVisible = {
     open: (options) => {
@@ -65,24 +67,33 @@ before(async () => {
 
 after(async () => {
   await pool.close();
-  await Promise.all([egress.close(), server.close(), rm(files, { recursive: true, force: true })]);
+  await Promise.all([
+    egress.close(),
+    server.close(),
+    otherServer.close(),
+    rm(files, { recursive: true, force: true }),
+  ]);
 });
 
 beforeEach(() => {
   opened.length = 0;
   server.submissions.length = 0;
+  otherServer.submissions.length = 0;
 });
 
 /** A handoff whose alarm can never make a sound in a test. */
-function quietHandoff(): HandoffService {
-  const alarm = new Alarm({
+function quietAlarm(): Alarm {
+  return new Alarm({
     clock: { now: () => 0, every: () => () => undefined },
     platform: "linux",
     sound: () => Promise.resolve("/nonexistent/alarm.wav"),
     run: () => Promise.resolve(true),
     bell: () => undefined,
   });
-  return new HandoffService(headlessForVisible, recipes, alarm);
+}
+
+function quietHandoff(browser: BrowserPool = headlessForVisible): HandoffService {
+  return new HandoffService(browser, recipes, quietAlarm());
 }
 
 async function withSession(url: string, use: (session: BrowserSession) => Promise<void>): Promise<void> {
@@ -331,6 +342,51 @@ test("a failed refill leaves the window open, names the step and states the know
       const values = await formValues(visible);
       assert.deepEqual(values["first_name"], ["Ada"], "stopped where it failed, with earlier steps done");
       assert.equal(visible.state().url, server.url("job-form"), "the window is still open");
+    } finally {
+      await visible.close();
+    }
+  });
+});
+
+test("a window that opens on another site gets no typed values or files", async () => {
+  // Stands in for a redirect, such as a login bounce, to another site while reopening.
+  const redirecting: BrowserPool = {
+    open: (options) =>
+      pool.open({ ...options, visible: false, url: options.url.replace(server.origin, otherServer.origin) }),
+    close: () => pool.close(),
+  };
+  const handoff = quietHandoff(redirecting);
+  await withSession(server.url("job-form"), async (session) => {
+    const steps: PerformedStep[] = [];
+    let state = session.state();
+    steps.push({ action: { kind: "goto", url: server.url("job-form") } });
+    state = await perform(session, steps, {
+      kind: "fill",
+      ref: element(state, "First name").ref,
+      value: "Ada",
+    });
+    state = await perform(session, steps, {
+      kind: "fill",
+      ref: element(state, "Email").ref,
+      value: "ada@example.test",
+    });
+    await perform(session, steps, { kind: "upload", ref: element(state, "Resume").ref, path: resume });
+
+    const { visible, refill } = await handoff.takeOver(session, steps);
+    try {
+      assert.ok(visible.page.url().startsWith(otherServer.origin), "the stand-in redirect happened");
+      assert.equal(refill.ok, false);
+      assert.ok(!refill.ok);
+      assert.equal(refill.step, 2, "the first field step in the caller's list");
+      assert.match(refill.reason, /different site/);
+      assert.doesNotMatch(refill.reason, /ada@example\.test|Ada/);
+      const values = await formValues(visible);
+      assert.deepEqual(values["first_name"], [""]);
+      assert.deepEqual(values["email"], [""]);
+      assert.deepEqual(values["resume"], [""], "no file was attached");
+      await delay(300);
+      assert.deepEqual(otherServer.submissions, []);
+      assert.deepEqual(server.submissions, []);
     } finally {
       await visible.close();
     }

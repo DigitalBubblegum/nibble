@@ -20,6 +20,20 @@ const REFILLABLE = new Set<Action["kind"]>(["fill", "select", "check", "upload"]
 
 class HandoffError extends Error {}
 
+/** Said when the window is not on the blocked page's site, so nothing typed may go there. */
+const OTHER_SITE =
+  "Nothing more was refilled: the window is on a different site from the blocked page, for example after a redirect. Check the address before typing anything.";
+
+/** The scheme, host and port of an address, or null when it has none. */
+function originOf(url: string): string | null {
+  try {
+    const origin = new URL(url).origin;
+    return origin === "null" ? null : origin;
+  } catch {
+    return null;
+  }
+}
+
 export class HandoffService implements Handoff {
   readonly #browser: BrowserPool;
   readonly #recipes: Pick<Recipes, "refill">;
@@ -53,11 +67,24 @@ export class HandoffService implements Handoff {
     for (const [index, step] of (Array.isArray(steps) ? steps : []).entries()) {
       if (refillable(step)) kept.push({ step, number: index + 1 });
     }
+    if (kept.length === 0) return { visible, refill: { ok: true } };
+
+    // Typed values and files belong to the blocked page's site. A redirect, such as a login
+    // bounce, must never receive them, before or during the refill.
+    const site = originOf(url);
+    const onSite = (): boolean => site !== null && originOf(visible.page.url()) === site;
+    const first = kept[0]?.number ?? 1;
+    if (!onSite()) return { visible, refill: otherSite(first) };
+    const watch = { leftSite: false };
 
     const result = await this.#recipes.refill(
       kept.map((item) => item.step),
       () => visible.state(),
       async (action) => {
+        if (!onSite()) {
+          watch.leftSite = true;
+          throw new HandoffError(OTHER_SITE);
+        }
         if (!REFILLABLE.has(action.kind)) throw new HandoffError("Only fields are refilled.");
         const element = visible.state().elements.find((item) => "ref" in action && item.ref === action.ref);
         // The person types any password themselves; Nibble never puts one in the window.
@@ -68,6 +95,7 @@ export class HandoffService implements Handoff {
     if (result.ok) return { visible, refill: result };
 
     const original = kept[result.step - 1]?.number ?? result.step;
+    if (watch.leftSite || !onSite()) return { visible, refill: otherSite(original) };
     const reason = result.reason.replace(/^Step \d+ failed\./, `Step ${String(original)} failed.`);
     return {
       visible,
@@ -78,6 +106,14 @@ export class HandoffService implements Handoff {
       },
     };
   }
+}
+
+function otherSite(step: number): ReplayResult {
+  return {
+    ok: false,
+    step,
+    reason: `Step ${String(step)} was not refilled. ${OTHER_SITE} The window is left open. ${REOPEN_LIMIT}`,
+  };
 }
 
 function refillable(step: unknown): step is PerformedStep {
