@@ -642,6 +642,8 @@ test("key moves that pick an answer in a slider or list are refused", async () =
     ["combobox", "ArrowDown"],
     ["listbox", "End"],
     ["spinbutton", "Shift+PageUp"],
+    ["select", "ArrowDown"],
+    ["select", "Space"],
   ] as const) {
     await assert.rejects(
       recipes.save("picker", START, [

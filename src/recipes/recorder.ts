@@ -25,6 +25,7 @@ const PICKER_ROLES = new Set([
   "tree",
   "treegrid",
   "grid",
+  "select",
 ]);
 const PICKING_KEYS = new Set([
   "ArrowUp",
