@@ -232,11 +232,16 @@ export class Engine implements AgentApi, OwnerApi {
         if (hold?.kind === "step") hold.answer(false);
         if (input.success && session.steps.length > 0 && !session.takenOver && !session.fromRecipe) {
           const name = input.recipe ?? recipeName(session.startUrl);
-          const saved = await this.#deps.recipes.save(
-            name,
-            session.startUrl,
-            session.steps.map((item) => item.step),
-          );
+          let saved: Recipe;
+          try {
+            saved = await this.#deps.recipes.save(
+              name,
+              session.startUrl,
+              session.steps.map((item) => item.step),
+            );
+          } catch (error) {
+            throw this.#failure(session, error, "Could not save the recipe. The session was closed.");
+          }
           const params = Object.keys(saved.params);
           text = `Saved recipe ${saved.name}${params.length > 0 ? ` with parameters ${params.join(", ")}` : ""}. Closed the session.`;
         } else if (input.success && session.takenOver) {
@@ -413,6 +418,14 @@ export class Engine implements AgentApi, OwnerApi {
       session.block = undefined;
       session.status = "ready";
       await this.#log(session, { event: "handoff", ok: true, detail: "resumed" });
+      // Without a take-over the same page may still be blocked: check before handing it back.
+      if (old === session.browser && (await this.#detect(session))) {
+        return {
+          session: session.id,
+          status: session.status,
+          text: `${this.#deps.render(state, { tier: "browser", budget: this.#budget })}\n\n${this.#blockedText(session)}`,
+        };
+      }
       const notice = session.notice;
       const page = this.#deps.render(state, { tier: "browser", budget: this.#budget });
       // The agent hears about the reopened page too, in its next result.
@@ -601,7 +614,12 @@ export class Engine implements AgentApi, OwnerApi {
           { kind: "actions", actions: group, fingerprint: fingerprint(state, group), summary },
           state,
         );
-        return { ran, held: group.length, stop: `Waiting for the owner to approve: ${summary}.` };
+        const later = actions.length - index - group.length;
+        const resend =
+          later > 0
+            ? ` The ${String(later)} action${later === 1 ? "" : "s"} after these will not run; send ${later === 1 ? "it" : "them"} again once the owner decides.`
+            : "";
+        return { ran, held: group.length, stop: `Waiting for the owner to approve: ${summary}.${resend}` };
       }
       if (approved && index > 0 && target !== undefined) {
         // An approved list runs as shown to the owner. If a later target changed meanwhile, ask again.

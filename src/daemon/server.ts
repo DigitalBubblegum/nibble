@@ -1,6 +1,6 @@
 import { chmod, lstat, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AgentApi, OwnerApi } from "../contracts.ts";
 import {
@@ -57,6 +57,13 @@ export async function assertPrivate(dir: string): Promise<void> {
     throw new Error(`${dir} is not a plain directory. ${UNSAFE}`);
   if (uid !== undefined && info.uid !== uid) throw new Error(`${dir} belongs to another user. ${UNSAFE}`);
   if ((info.mode & 0o077) !== 0) throw new Error(`${dir} can be reached by other users. ${UNSAFE}`);
+  // Whoever can write the parent could swap this directory for their own, unless the sticky bit stops them.
+  const parent = await lstat(dirname(dir));
+  const parentOwned = uid === undefined || parent.uid === uid || parent.uid === 0;
+  const parentWritable = (parent.mode & 0o022) !== 0 && (parent.mode & 0o1000) === 0;
+  if (!parentOwned || parentWritable) {
+    throw new Error(`${dirname(dir)} lets other users replace ${dir}. ${UNSAFE}`);
+  }
   let socket;
   try {
     socket = await lstat(socketPath(dir));

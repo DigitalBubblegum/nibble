@@ -237,6 +237,8 @@ class FakeHandoff implements Handoff {
   readonly alerts: string[] = [];
   stops = 0;
   readonly takeOvers: PerformedStep[][] = [];
+  /** When set, the next refill stops with this reason. */
+  refillReason: string | undefined;
 
   constructor(web: FakeWeb) {
     this.#web = web;
@@ -258,7 +260,9 @@ class FakeHandoff implements Handoff {
     steps: PerformedStep[],
   ): Promise<{ visible: BrowserSession; refill: ReplayResult }> {
     this.takeOvers.push(steps);
-    return Promise.resolve({ visible: new FakeSession(this.#web, session.page.url()), refill: { ok: true } });
+    const refill: ReplayResult =
+      this.refillReason === undefined ? { ok: true } : { ok: false, step: 1, reason: this.refillReason };
+    return Promise.resolve({ visible: new FakeSession(this.#web, session.page.url()), refill });
   }
 }
 
@@ -452,7 +456,7 @@ test("an irreversible action is always held on its own", async () => {
     const held = await s.engine.act({ session: id, actions: [submit(text), name, email] });
     assert.match(
       held.text,
-      /Waiting for the owner to approve: click e3 "Submit application" on shop\.test\./,
+      /Waiting for the owner to approve: click e3 "Submit application" on shop\.test\. The 2 actions after these will not run; send them again once the owner decides\./,
     );
   } finally {
     await cleanup(s);
@@ -1032,6 +1036,69 @@ test("login opens a visible window and loginDone saves the login and closes it",
     assert.deepEqual(saved, ["work"]);
     assert.equal(s.web.sessions.at(-1)?.closed, true);
     await assert.rejects(engine.login({ profile: "Bad Name", url: `${site}/login` }), /profile name/);
+    await engine.close();
+  } finally {
+    await cleanup(s);
+  }
+});
+
+test("a stopped refill's own reopened-page note is said once", async () => {
+  const s = await setup();
+  try {
+    const blocked = await s.engine.open({ url: `${site}/blocked`, mode: "act" });
+    s.handoff.refillReason =
+      "Step 1 failed. The page was reopened in a new window, so anything the site kept on its server may need doing again.";
+    await s.engine.takeOver({ session: blocked.session });
+    const resumed = await s.engine.resume({ session: blocked.session });
+    assert.equal(resumed.text.match(/reopened in a new window/g)?.length, 1);
+    assert.match(resumed.text, /Step 1 failed/);
+  } finally {
+    await cleanup(s);
+  }
+});
+
+test("resume without a take-over checks the page again and stays parked if still blocked", async () => {
+  const s = await setup();
+  try {
+    const blocked = await s.engine.open({ url: `${site}/blocked`, mode: "act" });
+    const alerts = s.handoff.alerts.length;
+    const resumed = await s.engine.resume({ session: blocked.session });
+    assert.equal(resumed.status, "blocked");
+    assert.match(resumed.text, /This session is parked/);
+    assert.equal(s.handoff.alerts.length, alerts + 1);
+  } finally {
+    await cleanup(s);
+  }
+});
+
+test("finish logs and closes the session even when saving the recipe fails", async () => {
+  const s = await setup({ approval: "yolo" });
+  try {
+    const engine = new Engine({
+      policy: () => loadPolicy(join(s.dir, "security.json")),
+      log: createActionLog(s.logFile),
+      egress: () => Promise.resolve({} as Egress),
+      read: () => Promise.resolve({ ok: false, reason: "unused" }),
+      browser: new FakePool(s.web),
+      handoff: s.handoff,
+      vault: { load: () => Promise.reject(new Error("unused")), save: () => Promise.resolve() },
+      recipes: {
+        ...createRecipes(s.recipesDir),
+        save: () => Promise.reject(new Error(`Disk full while writing ${MARKER}.`)),
+      },
+      render,
+      renderDiff,
+      close: () => Promise.resolve(),
+    });
+    const opened = await engine.open({ url: `${site}/form`, mode: "act" });
+    await engine.act({ session: opened.session, actions: fills(opened.text, MARKER) });
+    await assert.rejects(engine.finish({ session: opened.session, success: true }), (error: Error) => {
+      assert.doesNotMatch(error.message, new RegExp(MARKER));
+      return /Disk full/.test(error.message);
+    });
+    assert.match(await readFile(s.logFile, "utf8"), /"event":"finish"/);
+    assert.equal(s.web.sessions.at(-1)?.closed, true);
+    await assert.rejects(engine.look({ session: opened.session }), /is not open/);
     await engine.close();
   } finally {
     await cleanup(s);

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { lstatSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { extname, join } from "node:path";
@@ -35,8 +36,19 @@ export function runtimeDir(): string {
   const set = process.env["NIBBLE_RUNTIME_DIR"];
   if (set !== undefined && set !== "") return set;
   const runtime = process.env["XDG_RUNTIME_DIR"];
-  if (runtime !== undefined && runtime !== "") return join(runtime, "nibble");
+  if (runtime !== undefined && runtime !== "" && ownPrivateDir(runtime)) return join(runtime, "nibble");
   return join(homedir(), ".local", "state", "nibble", "run");
+}
+
+/** True for a real directory that belongs to this user and is closed to everyone else. */
+function ownPrivateDir(path: string): boolean {
+  try {
+    const info = lstatSync(path);
+    const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+    return info.isDirectory() && (uid === undefined || info.uid === uid) && (info.mode & 0o077) === 0;
+  } catch {
+    return false;
+  }
 }
 
 const status = z.enum(["ready", "needs-approval", "blocked", "failed", "finished"]);
@@ -54,6 +66,9 @@ const nothing = z.null();
 
 /** The connection closed before an answer came. */
 class LostError extends Error {}
+
+/** The socket's directory is not private to this user. Never retried. */
+class UnsafeError extends Error {}
 
 /** A connection to the daemon. Reconnects, starting the daemon again if needed, after it is lost. */
 export class DaemonClient implements Client {
@@ -159,6 +174,15 @@ export class DaemonClient implements Client {
       try {
         await assertPrivateIfThere(this.#dir);
         const socket = await attach(path);
+        // Check again, strictly, once connected: the directory may have appeared since the first look.
+        try {
+          await assertPrivate(this.#dir);
+        } catch (error) {
+          socket.destroy();
+          throw new UnsafeError(
+            error instanceof Error ? error.message : "The socket directory is not private.",
+          );
+        }
         this.#listen(socket);
         const greeting = hello.parse(
           await answerWithin(this.#send(socket, "control", "hello", {}), 5_000, socket),

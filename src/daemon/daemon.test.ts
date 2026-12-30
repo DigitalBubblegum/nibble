@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { createConnection, createServer, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -198,7 +199,7 @@ test("agent and owner operations are kept in separate namespaces", { timeout: 30
   }
 });
 
-test("malformed and oversized messages are refused without a crash", { timeout: 30_000 }, async () => {
+test("malformed and oversized messages are refused without a crash", { timeout: 10_000 }, async () => {
   const daemon = await inProcess();
   try {
     const connection = await raw(daemon.dir);
@@ -442,8 +443,15 @@ test("the default socket directory is never a shared temporary directory", { tim
     delete process.env["NIBBLE_RUNTIME_DIR"];
     delete process.env["XDG_RUNTIME_DIR"];
     assert.equal(runtimeDir(), join(homedir(), ".local", "state", "nibble", "run"));
-    process.env["XDG_RUNTIME_DIR"] = "/run/user/1000";
-    assert.equal(runtimeDir(), join("/run/user/1000", "nibble"));
+    const own = mkdtempSync(join(tmpdir(), "nibble-xdg-"));
+    process.env["XDG_RUNTIME_DIR"] = own;
+    assert.equal(runtimeDir(), join(own, "nibble"));
+    // A runtime directory that other users can write is not used.
+    chmodSync(own, 0o777);
+    assert.equal(runtimeDir(), join(homedir(), ".local", "state", "nibble", "run"));
+    rmSync(own, { recursive: true, force: true });
+    process.env["XDG_RUNTIME_DIR"] = join(tmpdir(), "nibble-missing-runtime");
+    assert.equal(runtimeDir(), join(homedir(), ".local", "state", "nibble", "run"));
     process.env["NIBBLE_RUNTIME_DIR"] = "/somewhere/private";
     assert.equal(runtimeDir(), "/somewhere/private");
   } finally {
@@ -451,5 +459,66 @@ test("the default socket directory is never a shared temporary directory", { tim
     else process.env.NIBBLE_RUNTIME_DIR = saved.set;
     if (saved.runtime === undefined) delete process.env.XDG_RUNTIME_DIR;
     else process.env.XDG_RUNTIME_DIR = saved.runtime;
+  }
+});
+
+test(
+  "a client refuses a private directory whose parent other users can write",
+  { timeout: 30_000 },
+  async () => {
+    const parent = await tempDir();
+    const open = join(parent, "open");
+    const dir = join(open, "run");
+    await mkdir(dir, { recursive: true });
+    await chmod(dir, 0o700);
+    await chmod(open, 0o777);
+    const received: string[] = [];
+    const impostor = createServer((socket) => {
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk: string) => received.push(chunk));
+    });
+    await new Promise<void>((resolve) => impostor.listen(socketPath(dir), resolve));
+    const client = new DaemonClient({ dir, timeoutMs: 2_000 });
+    try {
+      await assert.rejects(client.agent.sessions(), /lets other users replace/);
+      assert.deepEqual(received, []);
+    } finally {
+      await client.close();
+      await new Promise((resolve) => impostor.close(resolve));
+      await rm(parent, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "an empty lock left for seconds by a starter that died does not stop the daemon",
+  { timeout: 30_000 },
+  async () => {
+    const dir = await tempDir();
+    const lock = join(dir, "daemon.lock");
+    await writeFile(lock, "");
+    const old = new Date(Date.now() - 10_000);
+    await utimes(lock, old, old);
+    const daemon = await startDaemon({ dir, service: () => new FakeService() });
+    try {
+      assert.ok(daemon);
+    } finally {
+      await daemon?.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test("when a connection closes, only its own calls fail", { timeout: 30_000 }, async () => {
+  const daemon = await inProcess();
+  const first = new DaemonClient({ dir: daemon.dir, start: false });
+  const second = new DaemonClient({ dir: daemon.dir, start: false });
+  try {
+    await Promise.all([first.ready(), second.ready()]);
+    await first.close();
+    assert.deepEqual(await second.agent.sessions(), [{ session: "s000001", status: "ready" }]);
+  } finally {
+    await second.close();
+    await daemon.stop();
   }
 });
