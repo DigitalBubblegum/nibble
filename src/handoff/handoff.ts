@@ -20,6 +20,30 @@ const REFILLABLE = new Set<Action["kind"]>(["fill", "select", "check", "upload"]
 
 class HandoffError extends Error {}
 
+/**
+ * A frozen page can stall reading the session's login, so no window would ever open.
+ * After this long, taking over gives up and says why.
+ */
+export const LOGIN_MS = 10_000;
+
+/** Said when the blocked page does not hand over its login in time. */
+export const FROZEN_PAGE =
+  "Could not take over: the blocked page stopped responding while its login was being copied, so no window was opened. Try again, or open the site yourself.";
+
+/** Rejects with `message` after `ms`. A late result or rejection of `promise` is ignored. */
+function withLimit<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new HandoffError(message));
+    }, ms);
+  });
+  promise.catch(() => undefined);
+  return Promise.race([promise, late]).finally(() => {
+    clearTimeout(timer);
+  });
+}
+
 /** Said when the window is not on the blocked page's site, so nothing typed may go there. */
 const OTHER_SITE =
   "Nothing more was refilled: the window is on a different site from the blocked page, for example after a redirect. Check the address before typing anything.";
@@ -38,11 +62,13 @@ export class HandoffService implements Handoff {
   readonly #browser: BrowserPool;
   readonly #recipes: Pick<Recipes, "refill">;
   readonly #alarm: Alarm;
+  readonly #loginMs: number;
 
-  constructor(browser: BrowserPool, recipes: Pick<Recipes, "refill">, alarm: Alarm) {
+  constructor(browser: BrowserPool, recipes: Pick<Recipes, "refill">, alarm: Alarm, loginMs = LOGIN_MS) {
     this.#browser = browser;
     this.#recipes = recipes;
     this.#alarm = alarm;
+    this.#loginMs = loginMs;
   }
 
   async detect(session: BrowserSession): Promise<BlockKind | null> {
@@ -59,7 +85,7 @@ export class HandoffService implements Handoff {
   ): Promise<{ visible: BrowserSession; refill: ReplayResult }> {
     // The live address, not the last capture, which can be out of date.
     const url = session.page.url();
-    const login = await session.exportLogin();
+    const login = await withLimit(session.exportLogin(), this.#loginMs, FROZEN_PAGE);
     const visible = await this.#browser.open({ url, visible: true, login });
 
     // Keep each step's place in the full list, so a failure names the step the caller knows.

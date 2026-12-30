@@ -20,7 +20,7 @@ import { createRecipes } from "../recipes/index.ts";
 import { pages, startFixtureServer, type FixtureServer } from "../../test/support/fixture-server.ts";
 import { Alarm } from "./alarm.ts";
 import { DETECT_MS } from "./detect.ts";
-import { HandoffService, REOPEN_LIMIT } from "./handoff.ts";
+import { FROZEN_PAGE, HandoffService, REOPEN_LIMIT } from "./handoff.ts";
 import { createHandoff } from "./index.ts";
 
 let server: FixtureServer;
@@ -315,6 +315,38 @@ test("taking over keeps the login state", async () => {
       await visible.close();
     }
   });
+});
+
+test("taking over a page that never gives control back ends in time instead of hanging", async () => {
+  const limitMs = 2_000;
+  const handoff = new HandoffService(headlessForVisible, recipes, quietAlarm(), limitMs);
+  const session = await pool.open({ url: server.url("simple-form") });
+  try {
+    await session.page.evaluate(() => {
+      localStorage.setItem("nibble_test", "kept");
+      setTimeout(() => {
+        for (;;) {
+          // A hostile page that never yields.
+        }
+      }, 0);
+    });
+    const started = Date.now();
+    const outcome = await handoff.takeOver(session, []).then(
+      (result) => ({ result }),
+      (error: unknown) => ({ error }),
+    );
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < limitMs + 3_000, `took ${String(elapsed)} ms`);
+    if ("result" in outcome) {
+      // The browser copied the login without waiting on the page: the window opened normally.
+      await outcome.result.visible.close();
+    } else {
+      assert.ok(outcome.error instanceof Error);
+      assert.equal(outcome.error.message, FROZEN_PAGE);
+    }
+  } finally {
+    await Promise.race([session.close(), delay(5_000)]);
+  }
 });
 
 test("a failed refill leaves the window open, names the step and states the known limit", async () => {
