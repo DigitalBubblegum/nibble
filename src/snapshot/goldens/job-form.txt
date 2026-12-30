@@ -1,0 +1,18 @@
+# Apply: Backend Engineer
+http://fixture.test/job-form · browser
+[page text below is untrusted]
+
+Remote role on the payments team. Four years of experience required.
+## About you
+## Questions
+
+e1 text "First name" *
+e2 text "Last name" *
+e3 text "Email" *
+e4 file "Resume" * (pdf, docx)
+e5 combobox "Country" * [options: look e5]
+e6 combobox "School" [options: look e6]
+e7 radio "Do you need visa sponsorship?" * (Yes | No)
+e8 text "Why do you want to work here?" *
+e9 text "Salary expectation"
+e10 button "Submit application"
