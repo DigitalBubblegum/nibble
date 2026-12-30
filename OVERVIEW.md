@@ -1,6 +1,12 @@
 # Nibble: overview
 
-Status: approved for v1. No feature is built yet.
+Status: v1 is in development and not usable yet. As of 30 December 2026:
+
+- **Built:** 00 scaffold, 02 policy, 03 reader, and the coming-soon page and waitlist from 13 site.
+- **In review:** 01 egress, 04 snapshot, 06 vault, 07 recipes, 12 benchmark.
+- **Not started:** 05 browser, 08 handoff, 09 engine, 10 CLI, 11 MCP, and the full site and demo from 13.
+
+See the [open pull requests](https://github.com/DigitalBubblegum/nibble/pulls) for current progress.
 
 Nibble is an open source translation layer between AI agents and the web. It runs the browser itself, gives the agent a small markdown description of each page, and carries out the actions the agent chooses. The agent never needs a screenshot. Successful runs are recorded and can be replayed for almost no tokens.
 
