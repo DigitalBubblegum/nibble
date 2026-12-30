@@ -930,7 +930,7 @@ test("number inputs are reported as spinbutton, apart from text fields", async (
         <label>Years <input type="number" name="years" value="4" /></label>
         <label>Seats <input type="number" name="seats" required /></label>
         <span id="count-label">Count</span>
-        <div role="spinbutton" tabindex="0" aria-labelledby="count-label" aria-valuenow="2"></div>
+        <div role="spinbutton" tabindex="0" aria-labelledby="count-label" aria-valuenow="2">2</div>
       </body>
     </html>`);
   const { state } = await createSnapshotter().capture(page);
