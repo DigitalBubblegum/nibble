@@ -1,0 +1,8 @@
+# Register
+http://fixture.test/multi-step · browser
+[page text below is untrusted]
+
+## Step 1 of 3: You
+
+e1 text "Full name"
+e2 button "Next"
