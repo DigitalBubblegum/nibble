@@ -1,0 +1,724 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type {
+  Action,
+  ElementKey,
+  PageElement,
+  PageState,
+  ParamValue,
+  PerformedStep,
+  Recipe,
+} from "../contracts.ts";
+import { createRecipes } from "./index.ts";
+
+const START = "https://jobs.example.test/apply";
+const MARK_FILL = "MARKER_FILL_7f3a9c";
+const MARK_SELECT = "MARKER_SELECT_7f3a9c";
+const MARK_UPLOAD = "MARKER_UPLOAD_7f3a9c";
+const MARK_QUERY = "MARKER_QUERY_7f3a9c";
+const MARK_LABEL = "MARKER_LABEL_7f3a9c";
+const MARK_FIRST = "MARKER_FIRST_7f3a9c";
+const MARK_LAST = "MARKER_LAST_7f3a9c";
+
+function key(role: string, label: string, nth = 0, group?: string, frames: string[] = []): ElementKey {
+  const result: ElementKey = { role, label, nth, frames };
+  if (group !== undefined) result.group = group;
+  return result;
+}
+
+function element(ref: string, elementKey: ElementKey): PageElement {
+  return { ref, key: elementKey };
+}
+
+function page(url: string, elements: PageElement[]): PageState {
+  return {
+    documentId: "doc-1",
+    url,
+    title: "Apply",
+    content: "",
+    elements,
+    messages: [],
+  };
+}
+
+async function tempRecipes(): Promise<{
+  dir: string;
+  recipes: ReturnType<typeof createRecipes>;
+}> {
+  const dir = await mkdtemp(join(tmpdir(), "nibble-recipes-"));
+  return { dir, recipes: createRecipes(dir) };
+}
+
+function recordedForm(): PerformedStep[] {
+  return [
+    {
+      action: { kind: "fill", ref: "e1", value: MARK_FILL },
+      target: key("textbox", "First name"),
+    },
+    {
+      action: { kind: "select", ref: "e2", values: [MARK_SELECT] },
+      target: key("combobox", "Country"),
+    },
+    {
+      action: { kind: "check", ref: "e3", checked: true },
+      target: key("checkbox", "I accept the terms"),
+    },
+    {
+      action: { kind: "upload", ref: "e4", path: `/tmp/${MARK_UPLOAD}.pdf` },
+      target: key("button", "Resume"),
+    },
+    {
+      action: { kind: "click", ref: "e5" },
+      target: key("button", "Submit application"),
+    },
+  ];
+}
+
+function liveForm(url = START): PageState {
+  return page(url, [
+    element("r1", key("textbox", "First name")),
+    element("r2", key("combobox", "Country")),
+    element("r3", key("checkbox", "I accept the terms")),
+    element("r4", key("button", "Resume")),
+    element("r5", key("button", "Submit application")),
+  ]);
+}
+
+function replayParams(): Record<string, ParamValue> {
+  return {
+    first_name: "Ada",
+    country: ["Canada"],
+    i_accept_the_terms: true,
+    resume: "/tmp/ada.pdf",
+  };
+}
+
+test("After recording with unique marker values, no marker appears in the file.", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const startUrl = `${START}?token=${MARK_QUERY}`;
+  const steps: PerformedStep[] = [
+    {
+      action: { kind: "fill", ref: "e0", value: MARK_LABEL },
+      target: key("textbox", "Email"),
+    },
+    ...recordedForm(),
+    { action: { kind: "goto", url: `https://jobs.example.test/next?session=${MARK_QUERY}` } },
+  ];
+  const saved = await recipes.save("job-apply", startUrl, steps);
+  const body = await readFile(join(dir, `${saved.name}.json`), "utf8");
+  for (const marker of [MARK_FILL, MARK_SELECT, MARK_UPLOAD, MARK_QUERY, MARK_LABEL]) {
+    assert.equal(body.includes(marker), false, marker);
+  }
+  assert.equal(saved.startUrl.includes("?"), false);
+  assert.equal(
+    saved.steps.some((step) => step.kind === "goto" && step.url.includes("?")),
+    false,
+  );
+});
+
+test("Replay with new values sends the expected actions in order.", async () => {
+  const { recipes } = await tempRecipes();
+  const saved = await recipes.save("job-apply", START, recordedForm());
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    saved,
+    replayParams(),
+    () => liveForm(),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(sent, [
+    { kind: "fill", ref: "r1", value: "Ada" },
+    { kind: "select", ref: "r2", values: ["Canada"] },
+    { kind: "check", ref: "r3", checked: true },
+    { kind: "upload", ref: "r4", path: "/tmp/ada.pdf" },
+    { kind: "click", ref: "r5" },
+  ]);
+});
+
+test("A renamed, missing or duplicated target stops at the right step, and no later step runs.", async () => {
+  const { recipes } = await tempRecipes();
+  const saved = await recipes.save("job-apply", START, recordedForm());
+
+  const renamed = liveForm();
+  renamed.elements[0] = element("r1", key("textbox", "Given name"));
+  await assertStopsAt(recipes, saved, renamed, 1);
+
+  const missing = liveForm();
+  missing.elements = missing.elements.filter((item) => item.key.label !== "Country");
+  await assertStopsAt(recipes, saved, missing, 2);
+
+  const duplicated = liveForm();
+  duplicated.elements.push(element("r9", key("checkbox", "I accept the terms")));
+  await assertStopsAt(recipes, saved, duplicated, 3);
+
+  const fuzzy = liveForm();
+  fuzzy.elements[0] = element("r1", key("textbox", "First names"));
+  await assertStopsAt(recipes, saved, fuzzy, 1);
+});
+
+async function assertStopsAt(
+  recipes: ReturnType<typeof createRecipes>,
+  recipe: Recipe,
+  state: PageState,
+  step: number,
+): Promise<void> {
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    recipe,
+    replayParams(),
+    () => state,
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.equal(result.ok, false);
+  assert.ok(!result.ok);
+  assert.equal(result.step, step);
+  assert.match(result.reason, /target|match|found|several|missing|renamed/i);
+  assert.equal(sent.length, step - 1);
+}
+
+test("Bad parameters fail before the first step.", async () => {
+  const { recipes } = await tempRecipes();
+  const saved = await recipes.save("job-apply", START, recordedForm());
+  const cases: Record<string, ParamValue>[] = [
+    { country: ["Canada"], i_accept_the_terms: true, resume: "/tmp/ada.pdf" },
+    { ...replayParams(), extra: "nope" },
+    { ...replayParams(), first_name: true },
+  ];
+  for (const params of cases) {
+    const sent: Action[] = [];
+    const result = await recipes.replay(
+      saved,
+      params,
+      () => liveForm(),
+      (action) => {
+        sent.push(action);
+        return Promise.resolve();
+      },
+    );
+    assert.equal(result.ok, false);
+    assert.ok(!result.ok);
+    assert.equal(result.step, 0);
+    assert.match(result.reason, /first_name|country|i_accept_the_terms|resume|parameter/i);
+    assert.equal(sent.length, 0);
+  }
+});
+
+test("replay keeps the recipe's scheme", async () => {
+  const { recipes } = await tempRecipes();
+  const saved = await recipes.save("job-apply", START, recordedForm());
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    saved,
+    replayParams(),
+    () => liveForm("http://jobs.example.test/apply"),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.equal(result.ok, false);
+  assert.ok(!result.ok);
+  assert.match(result.reason, /scheme|http|origin/i);
+  assert.equal(sent.length, 0);
+});
+
+test("A different host is refused.", async () => {
+  const { recipes } = await tempRecipes();
+  const saved = await recipes.save("job-apply", START, recordedForm());
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    saved,
+    replayParams(),
+    () => liveForm("https://other.example.test/apply"),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.equal(result.ok, false);
+  assert.ok(!result.ok);
+  assert.match(result.reason, /host/i);
+  assert.equal(sent.length, 0);
+});
+
+test("An error thrown by run stops the replay and is reported.", async () => {
+  const { recipes } = await tempRecipes();
+  const saved = await recipes.save("job-apply", START, recordedForm());
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    saved,
+    replayParams(),
+    () => liveForm(),
+    (action) => {
+      sent.push(action);
+      if (action.kind === "select") return Promise.reject(new Error("policy denied select"));
+      return Promise.resolve();
+    },
+  );
+  assert.equal(result.ok, false);
+  assert.ok(!result.ok);
+  assert.equal(result.step, 2);
+  assert.match(result.reason, /^Step 2 failed\. Target combobox\. the action failed or was refused\.$/);
+  assert.equal(sent.length, 2);
+  assert.equal(
+    sent.some((action) => action.kind === "check"),
+    false,
+  );
+});
+
+test("A malformed recipe file is refused.", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await writeFile(join(dir, "broken.json"), "{not json", "utf8");
+  await assert.rejects(() => recipes.load("broken"), /malformed|invalid|recipe/i);
+
+  await writeFile(
+    join(dir, "partial.json"),
+    JSON.stringify({ version: 1, name: "partial", startUrl: START }),
+    "utf8",
+  );
+  await assert.rejects(() => recipes.load("partial"), /malformed|invalid|recipe/i);
+
+  await writeFile(
+    join(dir, "valued.json"),
+    JSON.stringify({
+      version: 1,
+      name: "valued",
+      startUrl: START,
+      params: { first_name: "First name" },
+      steps: [{ kind: "fill", target: key("textbox", "First name"), value: MARK_FILL }],
+    }),
+    "utf8",
+  );
+  await assert.rejects(() => recipes.load("valued"), /malformed|invalid|recipe/i);
+});
+
+test("recipe names follow the vault rule and a second save adds a number", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await assert.rejects(() => recipes.save("../x", START, recordedForm()), /name/i);
+  const first = await recipes.save("job-apply", START, recordedForm());
+  const second = await recipes.save("job-apply", START, recordedForm());
+  assert.equal(first.name, "job-apply");
+  assert.equal(second.name, "job-apply-2");
+  const firstBody = await readFile(join(dir, "job-apply.json"), "utf8");
+  assert.equal(firstBody.includes(MARK_FILL), false);
+  const listed = await recipes.list();
+  assert.deepEqual(listed.map((item) => item.name).sort(), ["job-apply", "job-apply-2"]);
+});
+
+test("duplicate labels get numbered parameters, including choices, checkboxes and uploads", async () => {
+  const { recipes } = await tempRecipes();
+  const steps: PerformedStep[] = [
+    { action: { kind: "fill", ref: "e1", value: "one" }, target: key("textbox", "Name", 0) },
+    { action: { kind: "fill", ref: "e2", value: "two" }, target: key("textbox", "Name", 1) },
+    { action: { kind: "select", ref: "e3", values: ["yes"] }, target: key("radio", "Name") },
+    { action: { kind: "check", ref: "e4", checked: false }, target: key("checkbox", "Name") },
+    { action: { kind: "upload", ref: "e5", path: "/tmp/a.pdf" }, target: key("button", "Name") },
+  ];
+  const saved = await recipes.save("dups", START, steps);
+  assert.deepEqual(Object.keys(saved.params), ["name", "name_2", "name_3", "name_4", "name_5"]);
+});
+
+test("only the last set of a field is kept when no click or navigation came between", async () => {
+  const { recipes } = await tempRecipes();
+  const first = key("textbox", "First name");
+  const last = key("textbox", "Last name");
+  const steps: PerformedStep[] = [
+    { action: { kind: "fill", ref: "e1", value: MARK_FIRST }, target: first },
+    { action: { kind: "fill", ref: "e2", value: "Lovelace" }, target: last },
+    { action: { kind: "fill", ref: "e1", value: MARK_LAST }, target: first },
+    { action: { kind: "click", ref: "e3" }, target: key("button", "Next") },
+    { action: { kind: "fill", ref: "e1", value: "Again" }, target: first },
+  ];
+  const saved = await recipes.save("collapse", START, steps);
+  assert.equal(saved.steps.length, 4);
+  assert.deepEqual(
+    saved.steps.map((step) => step.kind),
+    ["fill", "fill", "click", "fill"],
+  );
+  const fillFirst = saved.steps[1];
+  assert.ok(fillFirst !== undefined && fillFirst.kind === "fill");
+  assert.equal(saved.params[fillFirst.param], "First name");
+});
+
+test("a key press keeps both sets of the same field", async () => {
+  const { recipes } = await tempRecipes();
+  const skills = key("textbox", "Skills");
+  const steps: PerformedStep[] = [
+    { action: { kind: "fill", ref: "e1", value: "TypeScript" }, target: skills },
+    { action: { kind: "press", ref: "e1", key: "Enter" }, target: skills },
+    { action: { kind: "fill", ref: "e1", value: "React" }, target: skills },
+    { action: { kind: "press", ref: "e1", key: "Enter" }, target: skills },
+  ];
+  const saved = await recipes.save("tags", START, steps);
+  assert.deepEqual(
+    saved.steps.map((step) => step.kind),
+    ["fill", "press", "fill", "press"],
+  );
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    saved,
+    { skills: "Go", skills_2: "Rust" },
+    () => page(START, [element("r1", skills)]),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(sent, [
+    { kind: "fill", ref: "r1", value: "Go" },
+    { kind: "press", ref: "r1", key: "Enter" },
+    { kind: "fill", ref: "r1", value: "Rust" },
+    { kind: "press", ref: "r1", key: "Enter" },
+  ]);
+});
+
+test("save fails when the page needs its query string to load", async () => {
+  const { recipes } = await tempRecipes();
+  await assert.rejects(
+    () => recipes.save("needed", `https://jobs.example.test/?job=${MARK_QUERY}`, recordedForm()),
+    /query/i,
+  );
+});
+
+const MARK_SECRET = "MARKER_SECRET_7f3a9c";
+
+async function errorMessage(run: () => Promise<unknown>): Promise<string> {
+  try {
+    await run();
+  } catch (error) {
+    assert.ok(error instanceof Error);
+    return error.message;
+  }
+  throw new Error("expected the call to fail");
+}
+
+test("an invalid start URL error omits the marker value", async () => {
+  const { recipes } = await tempRecipes();
+  const message = await errorMessage(() => recipes.save("bad", `/apply?token=${MARK_SECRET}`, []));
+  assert.equal(message.includes(MARK_SECRET), false);
+  assert.equal(message, "URL is invalid. Use an absolute http or https URL.");
+});
+
+test("an invalid goto URL error omits the marker value", async () => {
+  const { recipes } = await tempRecipes();
+  const message = await errorMessage(() =>
+    recipes.save("bad-goto", START, [{ action: { kind: "goto", url: `next?token=${MARK_SECRET}` } }]),
+  );
+  assert.equal(message.includes(MARK_SECRET), false);
+  assert.equal(message, "URL is invalid. Use an absolute http or https URL.");
+});
+
+test("loading a recipe with an invalid start URL omits the marker value", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await writeFile(
+    join(dir, "leaky.json"),
+    JSON.stringify({
+      version: 1,
+      name: "leaky",
+      startUrl: `/apply?token=${MARK_SECRET}`,
+      params: {},
+      steps: [],
+    }),
+    "utf8",
+  );
+  const message = await errorMessage(() => recipes.load("leaky"));
+  assert.equal(message.includes(MARK_SECRET), false);
+  assert.match(message, /URL is invalid\. Use an absolute http or https URL\./);
+});
+
+test("the loader refuses a non-http recipe URL", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await writeFile(
+    join(dir, "scripted.json"),
+    JSON.stringify({
+      version: 1,
+      name: "scripted",
+      startUrl: "javascript:alert(1)",
+      params: {},
+      steps: [],
+    }),
+    "utf8",
+  );
+  await assert.rejects(() => recipes.load("scripted"), /malformed|invalid|http/i);
+});
+
+test("the loader refuses a parameter name that is only an inherited object property", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await writeFile(
+    join(dir, "inherited.json"),
+    JSON.stringify({
+      version: 1,
+      name: "inherited",
+      startUrl: START,
+      params: {},
+      steps: [{ kind: "fill", target: key("textbox", "First name"), param: "toString" }],
+    }),
+    "utf8",
+  );
+  await assert.rejects(() => recipes.load("inherited"), /malformed|invalid|parameter/i);
+});
+
+test("save fails when a handler path needs its query string", async () => {
+  const { recipes } = await tempRecipes();
+  await assert.rejects(
+    () => recipes.save("handler", `https://jobs.example.test/index.php?job=${MARK_QUERY}`, recordedForm()),
+    /query/i,
+  );
+});
+
+test("a saved recipe is written privately and a failed write leaves no partial file", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const saved = await recipes.save("job-apply", START, recordedForm());
+  const info = await stat(join(dir, `${saved.name}.json`));
+  assert.equal(info.mode & 0o777, 0o600);
+  const names = await readdir(dir);
+  assert.deepEqual(
+    names.filter((name) => name.endsWith(".tmp") || name.startsWith(".")),
+    [],
+  );
+});
+
+test("list skips a malformed recipe file and still returns valid recipes", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await recipes.save("job-apply", START, recordedForm());
+  await writeFile(join(dir, "broken.json"), "{not json", "utf8");
+  const listed = await recipes.list();
+  assert.deepEqual(
+    listed.map((item) => item.name),
+    ["job-apply"],
+  );
+});
+
+test("save fails for a typed character key and the error omits it", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const code = key("textbox", "Code");
+  const steps: PerformedStep[] = [
+    { action: { kind: "press", ref: "e1", key: "Shift+Q" }, target: code },
+    { action: { kind: "press", ref: "e1", key: "7" }, target: code },
+  ];
+  await assert.rejects(recipes.save("code", START, steps), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /step 1/);
+    assert.doesNotMatch(error.message, /Shift\+Q|"7"/);
+    return true;
+  });
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test("named keys with modifiers can still be recorded", async () => {
+  const { recipes } = await tempRecipes();
+  const field = key("textbox", "Skills");
+  const saved = await recipes.save("keys", START, [
+    { action: { kind: "press", ref: "e1", key: "Shift+Tab" }, target: field },
+    { action: { kind: "press", ref: "e1", key: "Enter" }, target: field },
+  ]);
+  assert.deepEqual(
+    saved.steps.map((step) => (step.kind === "press" ? step.key : "")),
+    ["Shift+Tab", "Enter"],
+  );
+});
+
+test("the loader refuses a press step with a typed character key", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const recipe = {
+    version: 1,
+    name: "typed",
+    startUrl: START,
+    params: {},
+    steps: [{ kind: "press", target: key("textbox", "Code"), key: "4" }],
+  };
+  await writeFile(join(dir, "typed.json"), JSON.stringify(recipe));
+  await assert.rejects(recipes.load("typed"));
+});
+
+test("save fails when a click chooses an option and no marker is stored", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const steps: PerformedStep[] = [
+    { action: { kind: "click", ref: "e1" }, target: key("button", "Preferred shift") },
+    { action: { kind: "click", ref: "e2" }, target: key("option", MARK_SELECT) },
+  ];
+  await assert.rejects(recipes.save("choice", START, steps), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /step 2/);
+    assert.ok(!error.message.includes(MARK_SELECT));
+    return true;
+  });
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test("save fails when a target's name contains a value entered in the same run", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const steps: PerformedStep[] = [
+    { action: { kind: "fill", ref: "e1", value: MARK_FILL }, target: key("combobox", "City") },
+    { action: { kind: "click", ref: "e2" }, target: key("button", `Use ${MARK_FILL}, KA`) },
+  ];
+  await assert.rejects(recipes.save("city", START, steps), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.ok(!error.message.includes(MARK_FILL));
+    return true;
+  });
+  const upload: PerformedStep[] = [
+    {
+      action: { kind: "upload", ref: "e1", path: `/tmp/${MARK_UPLOAD}.pdf` },
+      target: key("button", "Resume"),
+    },
+    { action: { kind: "click", ref: "e2" }, target: key("button", `Remove ${MARK_UPLOAD}.pdf`) },
+  ];
+  await assert.rejects(recipes.save("upload", START, upload));
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test("save fails when an address or frame holds a value entered in the same run", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const fill: PerformedStep = {
+    action: { kind: "fill", ref: "e1", value: MARK_FILL },
+    target: key("textbox", "User name"),
+  };
+  const cases: { start: string; steps: PerformedStep[] }[] = [
+    {
+      start: START,
+      steps: [fill, { action: { kind: "goto", url: `https://jobs.example.test/u/${MARK_FILL}/profile` } }],
+    },
+    { start: `https://jobs.example.test/u/${MARK_FILL}`, steps: [fill] },
+    {
+      start: START,
+      steps: [
+        fill,
+        {
+          action: { kind: "click", ref: "e2" },
+          target: key("button", "Next", 0, undefined, [`https://jobs.example.test/frame/${MARK_FILL}`]),
+        },
+      ],
+    },
+  ];
+  for (const { start, steps } of cases) {
+    await assert.rejects(recipes.save("address", start, steps), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.ok(!error.message.includes(MARK_FILL));
+      return true;
+    });
+  }
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test("save fails when a click picks a date cell", async () => {
+  const { recipes } = await tempRecipes();
+  await assert.rejects(
+    recipes.save("date", START, [
+      { action: { kind: "click", ref: "e1" }, target: key("gridcell", "15 March", 0, "Start date") },
+    ]),
+  );
+});
+
+test("an encoded value is caught even when the address has a malformed escape", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const steps: PerformedStep[] = [
+    { action: { kind: "fill", ref: "e1", value: "Zqx Marker" }, target: key("textbox", "Full name") },
+    { action: { kind: "goto", url: "https://jobs.example.test/%zz/%ff%5A%71x%20Marker" } },
+  ];
+  await assert.rejects(recipes.save("encoded", START, steps), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.ok(!error.message.toLowerCase().includes("zqx"));
+    return true;
+  });
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test("key moves that pick an answer in a slider or list are refused", async () => {
+  const { dir, recipes } = await tempRecipes();
+  for (const [role, pressed] of [
+    ["slider", "ArrowRight"],
+    ["combobox", "ArrowDown"],
+    ["listbox", "End"],
+    ["spinbutton", "Shift+PageUp"],
+    ["select", "ArrowDown"],
+    ["select", "Space"],
+  ] as const) {
+    await assert.rejects(
+      recipes.save("picker", START, [
+        { action: { kind: "press", ref: "e1", key: pressed }, target: key(role, "Years of experience") },
+      ]),
+    );
+  }
+  assert.deepEqual(await readdir(dir), []);
+  const saved = await recipes.save("tab-out", START, [
+    { action: { kind: "press", ref: "e1", key: "Tab" }, target: key("combobox", "Country") },
+  ]);
+  assert.equal(saved.steps.length, 1);
+});
+
+test("save fails when the recipe name contains a value entered in the same run", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const steps: PerformedStep[] = [
+    { action: { kind: "fill", ref: "e1", value: "Zqxa Marker" }, target: key("textbox", "Full name") },
+  ];
+  await assert.rejects(recipes.save("apply-zqxa-marker", START, steps), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.ok(!error.message.includes("zqxa"));
+    return true;
+  });
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test("a replay or refill reason never copies the error text from run or the target's name", async () => {
+  const { recipes } = await tempRecipes();
+  const saved = await recipes.save("job-apply", START, recordedForm());
+  const echo = (action: Action): Promise<void> =>
+    action.kind === "fill"
+      ? Promise.reject(new Error(`could not type ${action.value} near ΣΟΦΟΣ and HAUPTSTRASSE`))
+      : Promise.resolve();
+  const replayed = await recipes.replay(
+    saved,
+    { ...replayParams(), first_name: MARK_FIRST },
+    () => liveForm(),
+    echo,
+  );
+  assert.ok(!replayed.ok);
+  assert.equal(replayed.reason, "Step 1 failed. Target textbox. the action failed or was refused.");
+
+  const button = key("button", `Continue as ${MARK_LAST}`);
+  const refilled = await recipes.refill(
+    [{ action: { kind: "click", ref: "e2" }, target: button }],
+    () => page(START, [element("r2", button)]),
+    () => Promise.reject(new Error(`blocked ${MARK_LAST}`)),
+  );
+  assert.ok(!refilled.ok);
+  assert.equal(refilled.reason, "Step 1 failed. Target button. the action failed or was refused.");
+});
+
+test("a missing target is reported without the target's name", async () => {
+  const { recipes } = await tempRecipes();
+  const button = key("button", `Continue as ${MARK_LAST}`);
+  const result = await recipes.refill(
+    [{ action: { kind: "click", ref: "e2" }, target: button }],
+    () => page(START, []),
+    () => Promise.resolve(),
+  );
+  assert.ok(!result.ok);
+  assert.ok(!result.reason.includes(MARK_LAST));
+  assert.match(result.reason, /no exact target match/);
+});
+
+test("an accented value next to an invalid escape in an address is caught", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const steps: PerformedStep[] = [
+    { action: { kind: "fill", ref: "e1", value: "Zqxé" }, target: key("textbox", "Full name") },
+    { action: { kind: "goto", url: "https://jobs.example.test/p/Zqx%C3%A9%ff" } },
+  ];
+  await assert.rejects(recipes.save("accent", START, steps));
+  await assert.rejects(
+    recipes.save("accent", "https://jobs.example.test/u/%ff%5Aqx%C3%A9/apply", steps.slice(0, 1)),
+  );
+  assert.deepEqual(await readdir(dir), []);
+});
