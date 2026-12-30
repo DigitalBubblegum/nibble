@@ -2,8 +2,8 @@
 
 Status: v1 is in development and not usable yet. As of 30 December 2026:
 
-- **Built:** 00 scaffold, 03 reader, and the coming-soon page and waitlist from 13 site.
-- **In review:** 01 egress, 02 policy, 04 snapshot, 06 vault, 07 recipes, 12 benchmark.
+- **Built:** 00 scaffold, 02 policy, 03 reader, and the coming-soon page and waitlist from 13 site.
+- **In review:** 01 egress, 04 snapshot, 06 vault, 07 recipes, 12 benchmark.
 - **Not started:** 05 browser, 08 handoff, 09 engine, 10 CLI, 11 MCP, and the full site and demo from 13.
 
 See the [open pull requests](https://github.com/DigitalBubblegum/nibble/pulls) for current progress.
