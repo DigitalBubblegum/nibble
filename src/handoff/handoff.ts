@@ -43,7 +43,8 @@ export class HandoffService implements Handoff {
     session: BrowserSession,
     steps: PerformedStep[],
   ): Promise<{ visible: BrowserSession; refill: ReplayResult }> {
-    const url = session.state().url;
+    // The live address, not the last capture, which can be out of date.
+    const url = session.page.url();
     const login = await session.exportLogin();
     const visible = await this.#browser.open({ url, visible: true, login });
 

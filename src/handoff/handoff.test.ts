@@ -19,6 +19,7 @@ import { startEgress } from "../egress/index.ts";
 import { createRecipes } from "../recipes/index.ts";
 import { pages, startFixtureServer, type FixtureServer } from "../../test/support/fixture-server.ts";
 import { Alarm } from "./alarm.ts";
+import { DETECT_MS } from "./detect.ts";
 import { HandoffService, REOPEN_LIMIT } from "./handoff.ts";
 import { createHandoff } from "./index.ts";
 
@@ -149,6 +150,61 @@ test("the invisible CAPTCHA on job-form is not a block", async () => {
     assert.ok(session.page.frames().some((frame) => frame.url().includes("size=invisible")));
     assert.equal(await quietHandoff().detect(session), null);
   });
+});
+
+/** Adds a frame to the page and waits for it to load. */
+async function addFrame(session: BrowserSession, src: string, style: string): Promise<void> {
+  await session.page.evaluate(
+    ([source, css]) =>
+      new Promise<void>((resolve) => {
+        const frame = document.createElement("iframe");
+        frame.setAttribute("style", css ?? "");
+        frame.addEventListener("load", () => {
+          resolve();
+        });
+        frame.src = source ?? "";
+        document.body.append(frame);
+      }),
+    [src, style],
+  );
+}
+
+test("a visible invisible-reCAPTCHA badge is not a block, but a visible checkbox frame is", async () => {
+  const handoff = quietHandoff();
+  await withSession(server.url("article"), async (session) => {
+    await addFrame(
+      session,
+      `${server.origin}/recaptcha/api2/anchor?size=invisible`,
+      "width: 256px; height: 60px",
+    );
+    assert.equal(await handoff.detect(session), null, "the badge of an invisible CAPTCHA challenges nobody");
+    await addFrame(
+      session,
+      `${server.origin}/recaptcha/api2/anchor?size=normal`,
+      "width: 304px; height: 78px",
+    );
+    assert.equal(await handoff.detect(session), "captcha");
+  });
+});
+
+test("detection gives up and reports no block when the page never gives control back", async () => {
+  const handoff = quietHandoff();
+  const session = await pool.open({ url: server.url("simple-form") });
+  try {
+    await session.page.evaluate(() => {
+      setTimeout(() => {
+        for (;;) {
+          // A hostile page that never yields.
+        }
+      }, 0);
+    });
+    const started = Date.now();
+    assert.equal(await handoff.detect(session), null);
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < DETECT_MS + 2_000, `took ${String(elapsed)} ms`);
+  } finally {
+    await Promise.race([session.close(), delay(5_000)]);
+  }
 });
 
 test("taking over job-form restores every field and makes no submission", async () => {

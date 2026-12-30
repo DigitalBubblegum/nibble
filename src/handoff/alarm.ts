@@ -41,8 +41,8 @@ export class Alarm {
   readonly #options: AlarmOptions;
   readonly #active = new Map<symbol, number>();
   #cancel: (() => void) | undefined;
-  /** Index of the player that worked last, or null when none works. */
-  #player: number | null | undefined;
+  /** Index of the player that worked last. Unknown again after a failure, so a busy device can recover. */
+  #player: number | undefined;
   #playing = false;
 
   constructor(options: AlarmOptions) {
@@ -99,7 +99,7 @@ export class Alarm {
 
   async #play(): Promise<void> {
     const players = PLAYERS[this.#options.platform] ?? [];
-    if (this.#player === null || players.length === 0) {
+    if (players.length === 0) {
       this.#safeBell();
       return;
     }
@@ -107,6 +107,8 @@ export class Alarm {
     if (this.#player !== undefined) {
       const known = players[this.#player];
       if (known && (await this.#options.run(known.command, [...known.args, file]))) return;
+      // It worked before: ring the bell now and look for a player again next time.
+      this.#player = undefined;
       this.#safeBell();
       return;
     }
@@ -116,7 +118,6 @@ export class Alarm {
         return;
       }
     }
-    this.#player = null;
     this.#safeBell();
   }
 
@@ -137,7 +138,11 @@ export class Alarm {
               message,
             ],
           }
-        : { command: "notify-send", args: ["--app-name=Nibble", "--urgency=critical", "--", TITLE, message] };
+        : {
+            command: "notify-send",
+            // Notification servers may read the body as markup, so a site's text could show a link.
+            args: ["--app-name=Nibble", "--urgency=critical", "--", TITLE, escapeMarkup(message)],
+          };
     void this.#options.run(notice.command, notice.args).catch(() => false);
   }
 
@@ -150,6 +155,11 @@ export class Alarm {
   }
 }
 
+/** Shows `&`, `<` and `>` as themselves where a notification server reads markup. */
+export function escapeMarkup(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
 export const runCommand: Runner = (command, args) =>
   new Promise((resolve) => {
     try {
@@ -158,6 +168,8 @@ export const runCommand: Runner = (command, args) =>
         stdio: "ignore",
         windowsHide: true,
         timeout: REPEAT_MS - 1_000,
+        // A player that ignores SIGTERM must not hold the alarm silent.
+        killSignal: "SIGKILL",
       });
       child.once("error", () => {
         resolve(false);

@@ -2,8 +2,8 @@
 
 Gets the owner's attention when only a human can continue, and opens a page that is ready to finish.
 
-- `detect` reports a visible CAPTCHA frame, a page whose main purpose is a password form, or a challenge page served with a challenge status. When unsure it reports nothing.
-- `alert` plays Nibble's own short sound with the system player every 10 seconds, for up to 5 minutes or until stopped, and shows one desktop notification. Every blocked session shares one alarm. If no player works it rings the terminal bell on standard error. Nothing is ever written to standard output.
+- `detect` reports a visible CAPTCHA frame, a page whose main purpose is a password form, or a challenge page served with a challenge status. When unsure, or when the page does not answer within 3 seconds, it reports nothing.
+- `alert` plays Nibble's own short sound with the system player every 10 seconds, for up to 5 minutes or until stopped, and shows one desktop notification. The message is always passed as an argument, never through a shell; on Linux `&`, `<` and `>` are escaped because notification servers may read markup. Every blocked session shares one alarm. If no player works it rings the terminal bell on standard error. Nothing is ever written to standard output.
 - `takeOver` opens a visible window with the session's login state and URL, then refills only field steps (`fill`, `select`, `check`, `upload`). Clicks, key presses and navigation are left out so refilling can never submit a form, and passwords are never typed. The human solves the challenge and submits.
 
 ## Known limit

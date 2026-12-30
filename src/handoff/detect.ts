@@ -11,7 +11,6 @@ const CAPTCHA_FRAMES: ((url: URL) => boolean)[] = [
     /\/recaptcha\/(api2|enterprise)\/anchor$/.test(url.pathname) &&
     url.searchParams.get("size") !== "invisible",
   (url) => hostIs(url, "hcaptcha.com") && !url.hash.includes("invisible"),
-  (url) => hostIs(url, "challenges.cloudflare.com"),
   (url) => hostIs(url, "arkoselabs.com") || hostIs(url, "funcaptcha.com"),
   (url) => hostIs(url, "captcha-delivery.com"),
   (url) => hostIs(url, "geetest.com"),
@@ -37,6 +36,23 @@ const WALL_STATUSES = new Set([401, 403, 429, 503]);
 
 /** A captcha frame smaller than this is a badge or a hidden helper, not a challenge. */
 const MIN_FRAME_PX = 30;
+
+/** A page that never gives control back must not stall the engine: after this, report no block. */
+export const DETECT_MS = 3_000;
+
+/** Resolves to `fallback` after `ms`. A late rejection of `promise` is swallowed. */
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<T>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(fallback);
+    }, ms);
+  });
+  const settled = promise.catch(() => fallback);
+  return Promise.race([settled, late]).finally(() => {
+    clearTimeout(timer);
+  });
+}
 
 function hostIs(url: URL, domain: string): boolean {
   return url.hostname === domain || url.hostname.endsWith(`.${domain}`);
@@ -89,10 +105,9 @@ function readFacts(): PageFacts {
   const headings = [...document.querySelectorAll("h1, h2")].filter(shown).slice(0, 3);
   const heading = [document.title, ...headings.map((element) => element.textContent)].join(" ");
 
+  // Only elements of a challenge page itself, not the detection script many normal pages load.
   const challengeMarker =
-    document.querySelector(
-      '#challenge-form, #challenge-stage, script[src*="/cdn-cgi/challenge-platform/"], #cf-challenge-running',
-    ) !== null;
+    document.querySelector("#challenge-form, #challenge-stage, #cf-challenge-running") !== null;
 
   const fieldSelector =
     'input:not([type="hidden"], [type="submit"], [type="button"], [type="reset"], [type="image"], [type="checkbox"], [type="radio"]), select, textarea';
@@ -136,18 +151,17 @@ function validFacts(value: unknown): PageFacts | null {
  * Reports only what a person would see blocking them. When unsure it returns null:
  * a missed block costs little, because the agent still sees the page.
  */
-export async function detectBlock(page: Page): Promise<BlockKind | null> {
+export function detectBlock(page: Page, ms = DETECT_MS): Promise<BlockKind | null> {
+  return withTimeout(detectNow(page), ms, null);
+}
+
+async function detectNow(page: Page): Promise<BlockKind | null> {
   const frames = page.frames().filter((frame) => frame !== page.mainFrame());
   for (const frame of frames) {
     if (await shownChallengeFrame(frame)) return "captcha";
   }
 
-  let facts: PageFacts | null;
-  try {
-    facts = validFacts(await page.evaluate(readFacts));
-  } catch {
-    return null;
-  }
+  const facts = validFacts(await page.evaluate(readFacts));
   if (facts === null) return null;
 
   const heading = facts.heading.toLowerCase().replace(/\s+/g, " ");

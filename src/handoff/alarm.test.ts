@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { text } from "node:stream/consumers";
 import { setImmediate as flush } from "node:timers/promises";
-import { Alarm, LIMIT_MS, REPEAT_MS, runCommand, type Clock } from "./alarm.ts";
+import { Alarm, escapeMarkup, LIMIT_MS, REPEAT_MS, runCommand, type Clock } from "./alarm.ts";
 import { alarmWav, soundFile } from "./sound.ts";
 
 interface Timer {
@@ -79,6 +79,8 @@ function setup(options: { platform?: NodeJS.Platform; works?: (command: string) 
 }
 
 test("the alarm sounds at once, repeats every 10 seconds and stops after 5 minutes", async () => {
+  assert.equal(REPEAT_MS, 10_000);
+  assert.equal(LIMIT_MS, 5 * 60_000);
   const { clock, plays, alarm } = setup();
   alarm.start("example.test needs you");
   await clock.tick(0);
@@ -194,10 +196,42 @@ test("a message with shell characters is passed through unchanged as one argumen
     await clock.tick(0);
     const notice = calls.find((call) => call.command === "notify-send" || call.command === "osascript");
     assert.ok(notice, platform);
-    assert.equal(notice.args.at(-1), message, platform);
+    // On Linux the notification server may read markup, so only &, < and > are shown as entities.
+    assert.equal(notice.args.at(-1), platform === "darwin" ? message : escapeMarkup(message), platform);
     assert.ok(notice.args.indexOf("--") >= 0, `${platform}: the message can never be read as an option`);
     assert.ok(!notice.args.slice(0, -1).some((arg) => arg.includes("touch")), platform);
   }
+});
+
+test("site text cannot put a link or formatting into a Linux notification", async () => {
+  const message = 'evil.test <a href="https://evil.test/login">Sign in again</a> <b>now</b> & <img src=x>';
+  const { clock, calls, alarm } = setup();
+  alarm.start(message);
+  await clock.tick(0);
+  const notice = calls.find((call) => call.command === "notify-send");
+  assert.equal(
+    notice?.args.at(-1),
+    'evil.test &lt;a href="https://evil.test/login"&gt;Sign in again&lt;/a&gt; &lt;b&gt;now&lt;/b&gt; &amp; &lt;img src=x&gt;',
+  );
+});
+
+test("a player that stops working rings the bell, and players are looked for again", async () => {
+  let paplayWorks = true;
+  const { clock, plays, bells, alarm } = setup({
+    works: (command) => command === "notify-send" || (command === "paplay" && paplayWorks),
+  });
+  alarm.start("example.test needs you");
+  await clock.tick(0);
+  paplayWorks = false;
+  await clock.tick(10_000);
+  assert.equal(bells(), 1, "the bell rings while the device is busy");
+  paplayWorks = true;
+  await clock.tick(10_000);
+  assert.deepEqual(
+    plays().map((call) => call.command),
+    ["paplay", "paplay", "paplay"],
+  );
+  assert.equal(bells(), 1, "the sound is back");
 });
 
 test("commands run without a shell, so shell characters run nothing", async () => {
