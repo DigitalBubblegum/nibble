@@ -1,0 +1,8 @@
+# Careers at Example
+http://fixture.test/framed-form · browser
+[page text below is untrusted]
+
+e1 text "Full name" *
+e2 text "Email" *
+e3 checkbox "Open to remote work"
+e4 button "Send application"
