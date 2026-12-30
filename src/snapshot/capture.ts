@@ -280,7 +280,7 @@ function childOptions(node: AriaNode): string[] {
 function roleOf(role: string, tag: string, type: string): string {
   if (type === "file") return "file";
   if (tag === "select") return "select";
-  if (role === "textbox" || role === "searchbox" || role === "spinbutton") return "text";
+  if (role === "textbox" || role === "searchbox") return "text";
   return role;
 }
 
