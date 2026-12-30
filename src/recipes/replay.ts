@@ -171,8 +171,8 @@ export class Replay {
   }
 
   private paramValues(params: Record<string, ParamValue>): string[] {
-    const values = Object.values(params).flatMap((value) => (typeof value === "boolean" ? [] : value));
-    return values.flatMap((value) => [value, basename(value)]);
+    const values = Object.values(params).flatMap((value) => (Array.isArray(value) ? value : [value]));
+    return values.filter((value) => typeof value === "string").flatMap((value) => [value, basename(value)]);
   }
 
   private stepValues(steps: PerformedStep[]): string[] {
@@ -184,28 +184,44 @@ export class Replay {
     });
   }
 
-  /** Removes every given value from a message, ignoring case, longest first. */
+  /** Replaces every match of every value, ignoring case, by marking the matched ranges and rebuilding once. */
   private scrub(message: string, values: string[]): string {
-    const sorted = [...new Set(values.filter((value) => value !== ""))].sort(
-      (left, right) => right.length - left.length,
-    );
-    return sorted.reduce((text, value) => this.replaceIgnoringCase(text, value), message);
-  }
-
-  private replaceIgnoringCase(text: string, value: string): string {
-    const lower = text.toLowerCase();
-    const needle = value.toLowerCase();
-    if (lower.length !== text.length || needle.length !== value.length)
-      return text.split(value).join("[value]");
+    const { lowered, startOf, endOf } = this.lowerWithMap(message);
+    const ranges: [number, number][] = [];
+    for (const value of new Set(values)) {
+      const needle = value.toLowerCase();
+      if (needle === "") continue;
+      for (let at = lowered.indexOf(needle); at !== -1; at = lowered.indexOf(needle, at + 1)) {
+        ranges.push([startOf[at] ?? 0, endOf[at + needle.length - 1] ?? message.length]);
+      }
+    }
+    ranges.sort((left, right) => left[0] - right[0]);
     let result = "";
     let from = 0;
-    let at = lower.indexOf(needle);
-    while (at !== -1) {
-      result += `${text.slice(from, at)}[value]`;
-      from = at + needle.length;
-      at = lower.indexOf(needle, from);
+    for (const [start, end] of ranges) {
+      if (end <= from) continue;
+      if (start >= from) result += `${message.slice(from, start)}[value]`;
+      from = end;
     }
-    return result + text.slice(from);
+    return result + message.slice(from);
+  }
+
+  /** Lower-cases one character at a time and remembers where each lowered unit came from. */
+  private lowerWithMap(text: string): { lowered: string; startOf: number[]; endOf: number[] } {
+    let lowered = "";
+    const startOf: number[] = [];
+    const endOf: number[] = [];
+    let index = 0;
+    for (const char of text) {
+      const lower = char.toLowerCase();
+      for (let unit = 0; unit < lower.length; unit += 1) {
+        startOf.push(index);
+        endOf.push(index + char.length);
+      }
+      lowered += lower;
+      index += char.length;
+    }
+    return { lowered, startOf, endOf };
   }
 
   private fail(step: number, error: unknown, target?: ElementKey, values: string[] = []): ReplayResult {

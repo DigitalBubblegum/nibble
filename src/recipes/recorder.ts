@@ -15,6 +15,29 @@ const CHOICE_ROLES = new Set([
   "treeitem",
   "gridcell",
 ]);
+/** Roles where moving with these keys picks an answer. */
+const PICKER_ROLES = new Set([
+  "slider",
+  "spinbutton",
+  "combobox",
+  "listbox",
+  "radiogroup",
+  "tree",
+  "treegrid",
+  "grid",
+]);
+const PICKING_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+  "Space",
+]);
+const PERCENT_ESCAPE = /^%[0-9a-fA-F]{2}$/;
 /** Shorter values match too many labels by chance. */
 const MIN_VALUE_LENGTH = 3;
 
@@ -25,7 +48,7 @@ export class Recorder {
   record(name: string, startUrl: string, steps: PerformedStep[]): Recipe {
     this.names.assertRecipeName(name);
     const cleanedStart = this.urls.stripQuery(startUrl);
-    this.assertNoStoredValues(cleanedStart, steps);
+    this.assertNoStoredValues(name, cleanedStart, steps);
     const kept = this.keepLastSets(steps);
     const params = Object.create(null) as Record<string, string>;
     const taken = new Set<string>();
@@ -45,8 +68,14 @@ export class Recorder {
   }
 
   /** Fails the save when a value would end up in a key or a target. Messages never include the value. */
-  private assertNoStoredValues(cleanedStart: string, steps: PerformedStep[]): void {
+  private assertNoStoredValues(name: string, cleanedStart: string, steps: PerformedStep[]): void {
     const values = steps.flatMap((step) => this.valuesOf(step.action));
+    const slugs = values.map((value) => this.slug(value)).filter((value) => value.length >= MIN_VALUE_LENGTH);
+    if (values.some((value) => name.includes(value)) || slugs.some((slug) => name.includes(slug))) {
+      throw new Error(
+        "Save failed: the recipe name contains a value entered in this run, so the file name would store it. Choose a name that describes the task.",
+      );
+    }
     const holdsValue = (texts: string[]): boolean => {
       const text = texts
         .flatMap((item) => [item, this.decoded(item)])
@@ -77,6 +106,15 @@ export class Recorder {
       }
       const target = step.target;
       if (target === undefined) return;
+      if (
+        action.kind === "press" &&
+        PICKER_ROLES.has(target.role) &&
+        PICKING_KEYS.has(this.mainKey(action.key))
+      ) {
+        throw new Error(
+          `Save failed at step ${number}: moving through this ${target.role} with keys would store the choice in the recipe. Set the field with select or fill and record again.`,
+        );
+      }
       if ((action.kind === "click" || action.kind === "press") && CHOICE_ROLES.has(target.role)) {
         throw new Error(
           `Save failed at step ${number}: clicking this ${target.role} would store the choice in the recipe. Set the field with select or check and record again.`,
@@ -90,12 +128,42 @@ export class Recorder {
     });
   }
 
+  /** Decodes each run of percent escapes on its own, so one malformed escape does not hide the rest. */
   private decoded(text: string): string {
-    try {
-      return decodeURIComponent(text);
-    } catch {
-      return text;
+    let result = "";
+    let run = "";
+    for (let index = 0; index < text.length;) {
+      const escape = text.slice(index, index + 3);
+      if (PERCENT_ESCAPE.test(escape)) {
+        run += escape;
+        index += 3;
+        continue;
+      }
+      result += this.decodeRun(run) + text.charAt(index);
+      run = "";
+      index += 1;
     }
+    return result + this.decodeRun(run);
+  }
+
+  /** Falls back to decoding the ASCII escapes alone when the run is not valid UTF-8. */
+  private decodeRun(run: string): string {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run.replace(/%[0-7][0-9a-fA-F]/g, (escape) => decodeURIComponent(escape));
+    }
+  }
+
+  private slug(value: string): string {
+    return value
+      .normalize("NFKD")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+  }
+
+  private mainKey(key: string): string {
+    return key.split("+").pop() ?? key;
   }
 
   private valuesOf(action: PerformedStep["action"]): string[] {

@@ -674,3 +674,68 @@ test("a refill error removes a value shown in the target's name, ignoring case",
   assert.ok(!result.reason.toLowerCase().includes(MARK_FIRST.toLowerCase()));
   assert.match(result.reason, /^Step 2 failed\. Target button "Continue as \[value\]"\. blocked \[value\]$/);
 });
+
+test("an encoded value is caught even when the address has a malformed escape", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const steps: PerformedStep[] = [
+    { action: { kind: "fill", ref: "e1", value: "Zqx Marker" }, target: key("textbox", "Full name") },
+    { action: { kind: "goto", url: "https://jobs.example.test/%zz/%ff%5A%71x%20Marker" } },
+  ];
+  await assert.rejects(recipes.save("encoded", START, steps), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.ok(!error.message.toLowerCase().includes("zqx"));
+    return true;
+  });
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test("key moves that pick an answer in a slider or list are refused", async () => {
+  const { dir, recipes } = await tempRecipes();
+  for (const [role, pressed] of [
+    ["slider", "ArrowRight"],
+    ["combobox", "ArrowDown"],
+    ["listbox", "End"],
+    ["spinbutton", "Shift+PageUp"],
+  ] as const) {
+    await assert.rejects(
+      recipes.save("picker", START, [
+        { action: { kind: "press", ref: "e1", key: pressed }, target: key(role, "Years of experience") },
+      ]),
+    );
+  }
+  assert.deepEqual(await readdir(dir), []);
+  const saved = await recipes.save("tab-out", START, [
+    { action: { kind: "press", ref: "e1", key: "Tab" }, target: key("combobox", "Country") },
+  ]);
+  assert.equal(saved.steps.length, 1);
+});
+
+test("save fails when the recipe name contains a value entered in the same run", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const steps: PerformedStep[] = [
+    { action: { kind: "fill", ref: "e1", value: "Zqxa Marker" }, target: key("textbox", "Full name") },
+  ];
+  await assert.rejects(recipes.save("apply-zqxa-marker", START, steps), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.ok(!error.message.includes("zqxa"));
+    return true;
+  });
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test("a replay error removes values in other capitals even next to characters that change length", async () => {
+  const { recipes } = await tempRecipes();
+  const saved = await recipes.save("job-apply", START, recordedForm());
+  const result = await recipes.replay(
+    saved,
+    { ...replayParams(), first_name: "bob.ray@example.test" },
+    () => liveForm(),
+    (action) =>
+      action.kind === "fill"
+        ? Promise.reject(new Error("İstanbul office rejected BOB.RAY@EXAMPLE.TEST"))
+        : Promise.resolve(),
+  );
+  assert.ok(!result.ok);
+  assert.ok(!result.reason.toLowerCase().includes("bob.ray"));
+  assert.match(result.reason, /^Step 1 failed\. .*İstanbul office rejected \[value\]$/);
+});
