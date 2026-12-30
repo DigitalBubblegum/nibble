@@ -137,3 +137,22 @@ export function typeable(el: Element): boolean {
     (el instanceof HTMLElement && el.isContentEditable)
   );
 }
+
+export function isTextInput(el: Element): boolean {
+  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+}
+
+/** Values of password fields, including inside open shadow roots. */
+export function passwordValues(): string[] {
+  const values: string[] = [];
+  const visit = (root: Document | ShadowRoot): void => {
+    for (const input of root.querySelectorAll('input[type="password"]')) {
+      if (input instanceof HTMLInputElement && input.value.length > 0) values.push(input.value);
+    }
+    for (const host of root.querySelectorAll("*")) {
+      if (host.shadowRoot) visit(host.shadowRoot);
+    }
+  };
+  visit(document);
+  return values;
+}

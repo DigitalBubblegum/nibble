@@ -1,6 +1,7 @@
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type BrowserContext } from "playwright";
 import type { BrowserPool, BrowserSession, Egress, LoginState, Policy } from "../contracts.ts";
 import { contextOptions, launchOptions } from "./launch.ts";
+import { BrowserError, translate } from "./errors.ts";
 import { Session } from "./session.ts";
 
 export class Pool implements BrowserPool {
@@ -23,18 +24,23 @@ export class Pool implements BrowserPool {
   }
 
   async open(options: { url: string; visible?: boolean; login?: LoginState }): Promise<BrowserSession> {
-    if (this.#closed) throw new Error("The browser is closed. Start it again.");
+    if (this.#closed) throw new BrowserError("The browser is closed. Start it again.");
     const { url, visible, login } = options as { url: unknown; visible?: unknown; login?: unknown };
-    if (typeof url !== "string") throw new Error("Pass the URL to open.");
+    if (typeof url !== "string") throw new BrowserError("Pass the URL to open.");
     if (visible !== undefined && typeof visible !== "boolean")
-      throw new Error("visible must be true or false.");
+      throw new BrowserError("visible must be true or false.");
     if (login !== undefined && (typeof login !== "object" || login === null)) {
-      throw new Error("This saved login is not valid. Save the login again.");
+      throw new BrowserError("This saved login is not valid. Save the login again.");
     }
     const shown = visible === true;
     const settings = contextOptions(login as LoginState | undefined);
     const browser = shown ? await this.#visibleBrowser() : this.#headless;
-    const context = await browser.newContext(settings);
+    let context: BrowserContext;
+    try {
+      context = await browser.newContext(settings);
+    } catch (error) {
+      throw translate(error, "Could not start a browser session. Close some sessions and try again.");
+    }
     const holder: { session?: Session } = {};
     try {
       const session = await Session.open(context, this.#checkUrl, shown, url, () => {
@@ -45,7 +51,7 @@ export class Pool implements BrowserPool {
       return session;
     } catch (error) {
       await context.close().catch(() => undefined);
-      throw error instanceof Error ? error : new Error("Could not open the page. Try again.");
+      throw translate(error, "Could not open the page. Check the URL and try again.");
     }
   }
 
@@ -61,7 +67,7 @@ export class Pool implements BrowserPool {
   #visibleBrowser(): Promise<Browser> {
     this.#visible ??= chromium.launch(launchOptions(this.#proxyUrl, true)).catch(() => {
       this.#visible = undefined;
-      throw new Error("Could not start a visible browser. Check that a display is available.");
+      throw new BrowserError("Could not start a visible browser. Check that a display is available.");
     });
     return this.#visible;
   }

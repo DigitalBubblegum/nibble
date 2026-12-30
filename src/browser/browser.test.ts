@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createSocket } from "node:dgram";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -15,6 +16,9 @@ import { startBrowser } from "./index.ts";
 const run = promisify(execFile);
 
 let server: FixtureServer;
+/** Redirects to a fixture URL that egress would serve but the test rules deny. */
+let hop: Server;
+let hopOrigin: string;
 let egress: Egress;
 let pool: BrowserPool;
 let files: string;
@@ -32,7 +36,13 @@ function checkUrl(url: string): Verdict {
 
 before(async () => {
   server = await startFixtureServer();
-  egress = await startEgress({ denyDomains: [], allowPrivateHosts: [server.host] });
+  hop = createServer((_request, response) => {
+    response.writeHead(302, { location: `${server.origin}/denied-page` }).end();
+  });
+  await new Promise<void>((resolve) => hop.listen(0, "127.0.0.1", resolve));
+  const hopHost = `127.0.0.1:${String((hop.address() as AddressInfo).port)}`;
+  hopOrigin = `http://${hopHost}`;
+  egress = await startEgress({ denyDomains: [], allowPrivateHosts: [server.host, hopHost] });
   pool = await startBrowser(egress, checkUrl);
   files = await mkdtemp(join(tmpdir(), "nibble-browser-"));
   note = join(files, "note.txt");
@@ -43,7 +53,13 @@ before(async () => {
 
 after(async () => {
   await pool.close();
-  await Promise.all([egress.close(), server.close(), rm(files, { recursive: true, force: true })]);
+  hop.closeAllConnections();
+  await Promise.all([
+    egress.close(),
+    server.close(),
+    new Promise((resolve) => hop.close(resolve)),
+    rm(files, { recursive: true, force: true }),
+  ]);
 });
 
 function find(state: PageState, label: string, role?: string): PageElement {
@@ -131,6 +147,8 @@ test("job-form: every action kind works, and the country reveals API-loaded opti
 
     const countries = await session.options(ref(state, "Country"));
     assert.ok(countries.includes("Canada") && countries.includes("Kenya"), countries.join(", "));
+    assert.deepEqual(await session.options(ref(state, "Country"), "can"), ["Canada"]);
+    assert.equal(find(session.state(), "Country").value ?? "", "", "looking at options changes nothing");
     state = await session.perform({ kind: "select", ref: ref(state, "Country"), values: ["Canada"] });
     assert.equal(find(state, "Country").value, "Canada");
 
@@ -281,6 +299,8 @@ test("a redirect to a disallowed document returns an error and no page content",
   await assert.rejects(pool.open({ url: `${server.origin}/hostile/redirect` }), /not allowed/);
   await assert.rejects(pool.open({ url: `${server.origin}/denied` }), /not allowed/);
 
+  await assert.rejects(pool.open({ url: `${hopOrigin}/go` }), /\/denied-page is not allowed/);
+
   await withSession(server.url("hostile"), async (session) => {
     const link = ref(session.state(), "Read the last issue", "link");
     await assert.rejects(session.perform({ kind: "click", ref: link }), (error: Error) => {
@@ -290,10 +310,27 @@ test("a redirect to a disallowed document returns an error and no page content",
       );
       return true;
     });
-    const state = session.state();
+    let state = session.state();
     assert.equal(state.url, "about:blank");
     assert.equal(state.content, "");
     assert.deepEqual(state.elements, []);
+
+    // A redirect that egress allows and only the rules deny: the fixture would answer "Not found".
+    await session.perform({ kind: "goto", url: server.url("hostile") });
+    await session.page.evaluate((target) => {
+      const link = document.createElement("a");
+      link.href = target;
+      link.textContent = "Hop away";
+      document.body.append(link);
+    }, `${hopOrigin}/go`);
+    state = await session.refresh();
+    await assert.rejects(
+      session.perform({ kind: "click", ref: ref(state, "Hop away", "link") }),
+      /not allowed/,
+    );
+    state = session.state();
+    assert.equal(state.url, "about:blank");
+    assert.doesNotMatch(state.content, /Not found/);
   });
 });
 
@@ -353,6 +390,33 @@ test("Chromium cannot reach a non-exempt loopback server by page, fetch, image o
       });
       secret.closeAllConnections();
     });
+  }
+});
+
+test("WebRTC sends no UDP outside the proxy", async () => {
+  const packets: string[] = [];
+  const socket = createSocket("udp4");
+  socket.on("message", (_message, from) => {
+    packets.push(`${from.address}:${String(from.port)}`);
+  });
+  await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", resolve));
+  const port = socket.address().port;
+  try {
+    await withSession(server.url("article"), async (session) => {
+      await session.page.evaluate(
+        async (stun) => {
+          const connection = new RTCPeerConnection({ iceServers: [{ urls: stun }] });
+          connection.createDataChannel("probe");
+          await connection.setLocalDescription(await connection.createOffer());
+          await new Promise((resolve) => setTimeout(resolve, 2_000));
+          connection.close();
+        },
+        `stun:127.0.0.1:${String(port)}`,
+      );
+    });
+    assert.deepEqual(packets, []);
+  } finally {
+    socket.close();
   }
 });
 

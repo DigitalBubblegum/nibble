@@ -4,6 +4,7 @@ import type { BrowserContext, ElementHandle, JSHandle, Page, Request, Route } fr
 import type {
   Action,
   BrowserSession,
+  Captured,
   LoginState,
   PageElement,
   PageState,
@@ -13,6 +14,7 @@ import type {
 } from "../contracts.ts";
 import { createSnapshotter } from "../snapshot/index.ts";
 import * as dom from "./dom.ts";
+import { BrowserError, translate } from "./errors.ts";
 import { blockedResource } from "./launch.ts";
 import { choose, collapse, describeCandidates } from "./match.ts";
 
@@ -28,7 +30,9 @@ const UNTRACKED = new Set(["websocket", "eventsource", "ping", "manifest"]);
 const KINDS = new Set(["goto", "click", "fill", "select", "check", "upload", "press"]);
 
 type Verify = () => Promise<string | undefined>;
+
 type CheckUrl = Policy["checkUrl"];
+type Opened = { elements: ElementHandle[]; texts: string[]; typed: boolean; previous: string | undefined };
 
 /** Origin and path only: query strings can carry tokens. */
 function where(url: string): string {
@@ -64,10 +68,18 @@ function optionList(value: unknown): { index: number; label: string }[] {
   return options;
 }
 
-function noMatch(ref: Ref, candidates: string[]): Error {
-  return new Error(
+function noMatch(ref: Ref, candidates: string[]): BrowserError {
+  return new BrowserError(
     `No single option of ${ref} matches exactly. Closest options: ${describeCandidates(candidates)}. Choose one of them exactly.`,
   );
+}
+
+function mask(text: string, secrets: readonly string[]): string {
+  let masked = text;
+  for (const secret of [...secrets].filter((item) => item.length > 0).sort((a, b) => b.length - a.length)) {
+    masked = masked.split(secret).join("••••");
+  }
+  return masked;
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
@@ -76,26 +88,26 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
 
 /** Checks an action from an agent before using it. */
 function validAction(action: unknown): Action {
-  if (typeof action !== "object" || action === null) throw new Error("Pass an action object.");
+  if (typeof action !== "object" || action === null) throw new BrowserError("Pass an action object.");
   const record = action as Record<string, unknown>;
   const kind = record["kind"];
   if (typeof kind !== "string" || !KINDS.has(kind)) {
-    throw new Error("Unknown action kind. Use goto, click, fill, select, check, upload or press.");
+    throw new BrowserError("Unknown action kind. Use goto, click, fill, select, check, upload or press.");
   }
   if (kind === "goto") {
-    if (typeof record["url"] !== "string") throw new Error("goto needs a url.");
+    if (typeof record["url"] !== "string") throw new BrowserError("goto needs a url.");
     return { kind, url: record["url"] };
   }
   const ref = record["ref"];
   if (typeof ref !== "string" || !/^e\d{1,9}$/.test(ref)) {
-    throw new Error(`${kind} needs a ref such as e7. Look at the page to get current refs.`);
+    throw new BrowserError(`${kind} needs a ref such as e7. Look at the page to get current refs.`);
   }
   switch (kind) {
     case "click":
       return { kind, ref };
     case "fill": {
       const value = record["value"];
-      if (typeof value !== "string") throw new Error("fill needs a text value.");
+      if (typeof value !== "string") throw new BrowserError("fill needs a text value.");
       return { kind, ref, value };
     }
     case "select": {
@@ -105,25 +117,25 @@ function validAction(action: unknown): Action {
         values.length === 0 ||
         !values.every((item) => typeof item === "string")
       ) {
-        throw new Error("select needs a list of one or more option texts.");
+        throw new BrowserError("select needs a list of one or more option texts.");
       }
       return { kind, ref, values };
     }
     case "check": {
       const checked = record["checked"];
-      if (typeof checked !== "boolean") throw new Error("check needs checked: true or false.");
+      if (typeof checked !== "boolean") throw new BrowserError("check needs checked: true or false.");
       return { kind, ref, checked };
     }
     case "upload": {
       const path = record["path"];
       if (typeof path !== "string" || !isAbsolute(path))
-        throw new Error("upload needs an absolute file path.");
+        throw new BrowserError("upload needs an absolute file path.");
       return { kind, ref, path };
     }
     default: {
       const key = record["key"];
       if (typeof key !== "string" || key.length === 0 || key.length > 40) {
-        throw new Error("press needs a key name such as Enter or Tab.");
+        throw new BrowserError("press needs a key name such as Enter or Tab.");
       }
       return { kind: "press", ref, key };
     }
@@ -190,26 +202,40 @@ export class Session implements BrowserSession {
   }
 
   state(): PageState {
-    if (this.#state === undefined) throw new Error("The page has not been captured yet. Look again.");
+    if (this.#state === undefined) throw new BrowserError("The page has not been captured yet. Look again.");
     return this.#state;
   }
 
   async refresh(): Promise<PageState> {
     this.#assertOpen();
-    await this.#settle();
-    await this.#guard();
-    return this.#capture();
+    try {
+      await this.#settle();
+      return await this.#capture();
+    } catch (error) {
+      throw translate(error, "Could not read the page. Look again.");
+    }
   }
 
   async perform(input: Action): Promise<PageState> {
     this.#assertOpen();
     const action = validAction(input);
+    try {
+      return await this.#perform(action);
+    } catch (error) {
+      throw translate(error, `Could not finish that ${action.kind}. Look at the page again and retry.`);
+    }
+  }
+
+  async #perform(action: Action): Promise<PageState> {
     switch (action.kind) {
       case "goto":
         return this.#finish(undefined, await this.#navigate(action.url));
       case "click": {
         const { handle } = await this.#target(action.ref);
-        await this.#attempt(() => handle.click({ timeout: ACTION_MS }), `Could not click ${action.ref}.`);
+        await this.#attempt(
+          () => handle.click({ timeout: ACTION_MS }),
+          `Could not click ${action.ref}. Look again and check that it is visible and enabled.`,
+        );
         return this.#finish();
       }
       case "fill":
@@ -233,6 +259,19 @@ export class Session implements BrowserSession {
 
   async options(ref: Ref, filter?: string): Promise<string[]> {
     this.#assertOpen();
+    if (typeof ref !== "string" || !/^e\d{1,9}$/.test(ref)) {
+      throw new BrowserError("Pass a ref such as e7. Look at the page to get current refs.");
+    }
+    if (filter !== undefined && typeof filter !== "string")
+      throw new BrowserError("The filter must be text.");
+    try {
+      return await this.#options(ref, filter);
+    } catch (error) {
+      throw translate(error, `Could not read the options of ${ref}. Look at the page again and retry.`);
+    }
+  }
+
+  async #options(ref: Ref, filter: string | undefined): Promise<string[]> {
     const { handle, element } = await this.#target(ref);
     const matches = (text: string): boolean =>
       filter === undefined || text.toLowerCase().includes(collapse(filter).toLowerCase());
@@ -249,22 +288,26 @@ export class Session implements BrowserSession {
       }
       case "combobox":
       case "listbox": {
-        const found = await this.#openOptions(handle, filter);
+        const found = await this.#openOptions(handle, filter, false);
         await Promise.all(found.elements.map((option) => option.dispose()));
-        await this.#closeOptions(handle);
+        await this.#closeOptions(handle, found);
         await this.#settle();
-        await this.#capture().catch(() => undefined);
-        return found.texts;
+        await this.#capture();
+        return found.texts.filter(matches);
       }
       default:
-        throw new Error(`${ref} has no options. Look at the page to find a select or combobox.`);
+        throw new BrowserError(`${ref} has no options. Look at the page to find a select or combobox.`);
     }
   }
 
   async exportLogin(): Promise<LoginState> {
     this.#assertOpen();
-    const state = await this.#context.storageState();
-    return { cookies: state.cookies, origins: state.origins };
+    try {
+      const state = await this.#context.storageState();
+      return { cookies: state.cookies, origins: state.origins };
+    } catch (error) {
+      throw translate(error, "Could not read the login from this session. Try again.");
+    }
   }
 
   async close(): Promise<void> {
@@ -280,17 +323,18 @@ export class Session implements BrowserSession {
   async #fill(ref: Ref, value: string): Promise<Verify> {
     const { handle, element } = await this.#target(ref);
     const role = element.key.role;
-    if (role === "select" || role === "radio") throw new Error(`Use select for ${ref}.`);
-    if (role === "checkbox" || role === "switch") throw new Error(`Use check for ${ref}.`);
-    if (role === "file") throw new Error(`Use upload for ${ref}.`);
+    if (role === "select" || role === "radio") throw new BrowserError(`Use select for ${ref}.`);
+    if (role === "checkbox" || role === "switch") throw new BrowserError(`Use check for ${ref}.`);
+    if (role === "file") throw new BrowserError(`Use upload for ${ref}.`);
     await this.#attempt(
       () => handle.fill(value, { timeout: ACTION_MS }),
       `The page did not accept that value in ${ref}. Check the field type and fill it again.`,
     );
+    const exact = await handle.evaluate(dom.isTextInput);
     return async () => {
       const current: unknown = await handle.evaluate(dom.fieldValue).catch(() => undefined);
       if (typeof current !== "string") return `${ref} left the page after the fill. Look again.`;
-      if (current !== value) {
+      if (exact ? current !== value : collapse(current) !== collapse(value)) {
         return `The page changed or rejected the value filled in ${ref}. Look at the field and fill it again.`;
       }
       return undefined;
@@ -300,10 +344,10 @@ export class Session implements BrowserSession {
   async #check(ref: Ref, checked: boolean): Promise<Verify> {
     const { handle, element } = await this.#target(ref);
     const role = element.key.role;
-    if (role === "radio") throw new Error(`Use select to choose an option of ${ref}.`);
+    if (role === "radio") throw new BrowserError(`Use select to choose an option of ${ref}.`);
     if (role !== "checkbox" && role !== "switch")
-      throw new Error(`check works on checkboxes. ${ref} is a ${role}.`);
-    await this.#toggle(handle, checked, `Could not set ${ref}.`);
+      throw new BrowserError(`check works on checkboxes. ${ref} is a ${role}.`);
+    await this.#toggle(ref, handle, checked);
     const state = checked ? "checked" : "unchecked";
     return async () => {
       const now = await handle.isChecked().catch(() => undefined);
@@ -313,7 +357,8 @@ export class Session implements BrowserSession {
 
   async #upload(ref: Ref, path: string): Promise<Verify> {
     const { handle, element } = await this.#target(ref);
-    if (element.key.role !== "file") throw new Error(`upload works on file inputs. ${ref} is not one.`);
+    if (element.key.role !== "file")
+      throw new BrowserError(`upload works on file inputs. ${ref} is not one.`);
     await this.#attempt(
       () => handle.setInputFiles(path, { timeout: ACTION_MS }),
       `Could not upload to ${ref}. Check that the file exists and can be read.`,
@@ -338,7 +383,7 @@ export class Session implements BrowserSession {
       case "listbox":
         return this.#selectCustom(ref, handle, values);
       default:
-        throw new Error(
+        throw new BrowserError(
           `select works on selects, radio groups and comboboxes. ${ref} is a ${element.key.role}.`,
         );
     }
@@ -346,7 +391,8 @@ export class Session implements BrowserSession {
 
   async #selectNative(ref: Ref, handle: ElementHandle, values: string[]): Promise<Verify> {
     const multiple = await handle.evaluate(dom.isMultiple);
-    if (!multiple && values.length !== 1) throw new Error(`${ref} takes exactly one option.`);
+    if (!multiple && values.length !== 1)
+      throw new BrowserError(`${ref} takes exactly one option. Pass one value.`);
     const options = optionList(await handle.evaluate(dom.selectOptions));
     const labels = options.map((option) => option.label);
     const picked: { index: number; label: string }[] = [];
@@ -362,7 +408,7 @@ export class Session implements BrowserSession {
           picked.map((option) => ({ index: option.index })),
           { timeout: ACTION_MS },
         ),
-      `Could not choose that option in ${ref}. Look again.`,
+      `Could not choose that option in ${ref}. Look again and choose one of its current options.`,
     );
     const expected = picked.map((option) => option.label).sort();
     return async () => {
@@ -375,14 +421,15 @@ export class Session implements BrowserSession {
 
   async #selectRadio(ref: Ref, handle: ElementHandle, values: string[]): Promise<Verify> {
     const [value] = values;
-    if (value === undefined || values.length !== 1) throw new Error(`${ref} takes exactly one option.`);
+    if (value === undefined || values.length !== 1)
+      throw new BrowserError(`${ref} takes exactly one option. Pass one value.`);
     const radios = await this.#elements(handle, dom.radioGroup);
     const choice = choose(await this.#texts(radios), value);
     const radio = choice.ok ? radios[choice.index] : undefined;
     await Promise.all(radios.filter((item) => item !== radio).map((item) => item.dispose()));
     if (!choice.ok) throw noMatch(ref, choice.candidates);
-    if (radio === undefined) throw new Error(`${ref} changed while choosing. Look again.`);
-    await this.#toggle(radio, true, `Could not choose that option in ${ref}.`);
+    if (radio === undefined) throw new BrowserError(`${ref} changed while choosing. Look again.`);
+    await this.#toggle(ref, radio, true);
     return async () => {
       const now = await radio.isChecked().catch(() => undefined);
       return now === true ? undefined : `The page did not keep the option chosen in ${ref}. Look again.`;
@@ -391,19 +438,20 @@ export class Session implements BrowserSession {
 
   async #selectCustom(ref: Ref, handle: ElementHandle, values: string[]): Promise<Verify> {
     const [value] = values;
-    if (value === undefined || values.length !== 1) throw new Error(`${ref} takes exactly one option.`);
-    const found = await this.#openOptions(handle, value);
+    if (value === undefined || values.length !== 1)
+      throw new BrowserError(`${ref} takes exactly one option. Pass one value.`);
+    const found = await this.#openOptions(handle, value, true);
     const choice = choose(found.texts, value);
     const option = choice.ok ? found.elements[choice.index] : undefined;
     await Promise.all(found.elements.filter((item) => item !== option).map((item) => item.dispose()));
     if (!choice.ok || option === undefined) {
-      await this.#closeOptions(handle);
+      await this.#closeOptions(handle, found);
       throw noMatch(ref, choice.ok ? [] : choice.candidates);
     }
     const label = found.texts[choice.index] ?? "";
     await this.#attempt(
       () => option.click({ timeout: ACTION_MS }),
-      `Could not choose that option in ${ref}.`,
+      `Could not choose that option in ${ref}. Look again and choose one of its current options.`,
     );
     const input = await handle.evaluate(dom.typeable);
     return async () => {
@@ -415,40 +463,59 @@ export class Session implements BrowserSession {
     };
   }
 
-  /** Opens a custom combobox, types the filter if it takes text, and reads the visible options. */
-  async #openOptions(
-    handle: ElementHandle,
-    filter: string | undefined,
-  ): Promise<{ elements: ElementHandle[]; texts: string[] }> {
+  /**
+   * Opens a custom combobox and reads its visible options. Types the filter when `type` is set,
+   * or when nothing shows without it, remembering the text so it can be put back.
+   */
+  async #openOptions(handle: ElementHandle, filter: string | undefined, type: boolean): Promise<Opened> {
+    const typeable = await handle.evaluate(dom.typeable);
+    const before: unknown = typeable ? await handle.evaluate(dom.fieldValue) : undefined;
+    const previous = typeof before === "string" ? before : undefined;
     await this.#attempt(
       () => handle.click({ timeout: ACTION_MS }),
       "Could not open the options. Look again.",
     );
-    if (filter !== undefined && (await handle.evaluate(dom.typeable))) {
+    await this.#settle();
+    await this.#guard();
+    let found = await this.#readOptions(handle);
+    if (filter !== undefined && typeable && (type || found.elements.length === 0)) {
+      await Promise.all(found.elements.map((option) => option.dispose()));
       await this.#attempt(
         () => handle.fill(filter, { timeout: ACTION_MS }),
         "Could not type into the field to filter its options. Look again.",
       );
+      await this.#settle();
+      await this.#guard();
+      found = await this.#readOptions(handle);
+      return { ...found, typed: true, previous };
     }
-    await this.#settle();
+    return { ...found, typed: false, previous };
+  }
+
+  async #readOptions(handle: ElementHandle): Promise<{ elements: ElementHandle[]; texts: string[] }> {
     const elements = await this.#elements(handle, dom.listOptions);
     return { elements, texts: await this.#texts(elements) };
   }
 
-  async #closeOptions(handle: ElementHandle): Promise<void> {
+  /** Closes the list and puts back any text typed to filter it. */
+  async #closeOptions(handle: ElementHandle, opened: Opened): Promise<void> {
+    if (opened.typed && opened.previous !== undefined) {
+      await handle.fill(opened.previous, { timeout: ACTION_MS }).catch(() => undefined);
+    }
     await handle.press("Escape", { timeout: ACTION_MS }).catch(() => undefined);
     await handle.evaluate(dom.blur).catch(() => undefined);
   }
 
   /** Checks a checkbox or radio, through its label when the input itself is hidden. */
-  async #toggle(handle: ElementHandle, checked: boolean, failure: string): Promise<void> {
+  async #toggle(ref: Ref, handle: ElementHandle, checked: boolean): Promise<void> {
+    const failure = `Could not set ${ref}. Look again and check that it is visible and enabled.`;
     if (await handle.isVisible()) {
       await this.#attempt(() => handle.setChecked(checked, { timeout: ACTION_MS }), failure);
       return;
     }
     if ((await handle.isChecked().catch(() => undefined)) === checked) return;
     const label = (await handle.evaluateHandle(dom.firstLabel)).asElement();
-    if (label === null) throw new Error(`${failure} It is hidden and has no label. Look again.`);
+    if (label === null) throw new BrowserError(`${ref} is hidden and has no label to click. Look again.`);
     await this.#attempt(() => label.click({ timeout: ACTION_MS }), failure);
     await label.dispose();
   }
@@ -456,12 +523,12 @@ export class Session implements BrowserSession {
   // ---------- page plumbing ----------
 
   #current(): Page {
-    if (this.#page === undefined) throw new Error("This session has no page. Open a new session.");
+    if (this.#page === undefined) throw new BrowserError("This session has no page. Open a new session.");
     return this.#page;
   }
 
   #assertOpen(): void {
-    if (this.#closed) throw new Error("This session is closed. Open a new session.");
+    if (this.#closed) throw new BrowserError("This session is closed. Open a new session.");
   }
 
   #adopt(page: Page): void {
@@ -472,6 +539,15 @@ export class Session implements BrowserSession {
     page.on("dialog", (dialog) => {
       this.#dialogs.push(collapse(dialog.message()).slice(0, DIALOG_LIMIT));
       dialog.dismiss().catch(() => undefined);
+    });
+    page.on("framenavigated", (frame) => {
+      const url = frame.url();
+      if (exemptFrame(url)) return;
+      const denied = this.#deniedBy(url);
+      if (!denied) return;
+      // Leave at once, so the disallowed document runs for as short a time as possible.
+      this.#denied.push(`${where(url)} is not allowed (${denied.reason})`);
+      page.goto("about:blank", { timeout: ACTION_MS }).catch(() => undefined);
     });
     page.on("close", () => {
       if (this.#page !== page) return;
@@ -517,13 +593,14 @@ export class Session implements BrowserSession {
     try {
       parsed = new URL(url);
     } catch {
-      throw new Error("Use an absolute http or https URL.");
+      throw new BrowserError("Use an absolute http or https URL.");
     }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      throw new Error("Use an absolute http or https URL.");
+      throw new BrowserError("Use an absolute http or https URL.");
     }
     const denied = this.#deniedBy(url);
-    if (denied) throw new Error(`${where(url)} is not allowed (${denied.reason}). Choose another URL.`);
+    if (denied)
+      throw new BrowserError(`${where(url)} is not allowed (${denied.reason}). Choose another URL.`);
     try {
       await this.#current().goto(url, { waitUntil: "domcontentloaded", timeout: GOTO_MS });
       return undefined;
@@ -538,7 +615,7 @@ export class Session implements BrowserSession {
     const problem = verify ? await verify() : undefined;
     const state = await this.#capture();
     const failure = loadError ?? problem;
-    if (failure !== undefined) throw new Error(failure);
+    if (failure !== undefined) throw new BrowserError(failure);
     return state;
   }
 
@@ -572,7 +649,7 @@ export class Session implements BrowserSession {
     return latest;
   }
 
-  /** Leaves the page if any document in it is not allowed, before anything is captured. */
+  /** Leaves the page if any document in it is not allowed. */
   async #guard(): Promise<void> {
     const problems = this.#denied.splice(0);
     for (const frame of this.#current().frames()) {
@@ -586,32 +663,77 @@ export class Session implements BrowserSession {
     await this.#current()
       .goto("about:blank", { timeout: ACTION_MS })
       .catch(() => undefined);
-    await this.#capture().catch(() => undefined);
-    throw new Error(`Left the page: ${first}. Choose another URL.`);
+    // Nothing from the page is captured: the state is empty, not a snapshot of whatever loaded.
+    await this.#replaceHandles(new Map());
+    this.#dialogs = [];
+    this.#state = {
+      documentId: `left:${String(Date.now())}`,
+      url: "about:blank",
+      title: "",
+      content: "",
+      elements: [],
+      messages: [],
+    };
+    throw new BrowserError(`Left the page: ${first}. Choose another URL.`);
   }
 
+  /** Captures between two guard checks, and throws the capture away if a disallowed document appeared. */
   async #capture(): Promise<PageState> {
-    const page = this.#current();
-    const captured = await this.#snapshotter.capture(page).catch(async () => {
-      await this.#settle();
-      return this.#snapshotter.capture(page);
-    });
-    const previous = this.#handles;
-    this.#handles = captured.handles;
-    await Promise.all([...previous.values()].map((handle) => handle.dispose().catch(() => undefined)));
-    const dialogs = this.#dialogs.splice(0).map((text) => `Dialog: ${text}`);
+    let captured: Captured | undefined;
+    for (let attempt = 0; captured === undefined; attempt += 1) {
+      await this.#guard();
+      try {
+        captured = await this.#snapshotter.capture(this.#current());
+      } catch {
+        if (attempt >= 1)
+          throw new BrowserError("Could not read the page while it was changing. Look again.");
+        await this.#settle();
+      }
+    }
+    try {
+      await this.#guard();
+    } catch (error) {
+      await Promise.all(
+        [...captured.handles.values()].map((handle) => handle.dispose().catch(() => undefined)),
+      );
+      throw error;
+    }
+    await this.#replaceHandles(captured.handles);
+    const secrets = await this.#passwordValues();
+    const dialogs = this.#dialogs.splice(0).map((text) => `Dialog: ${mask(text, secrets)}`);
     this.#state = { ...captured.state, messages: [...captured.state.messages, ...dialogs] };
     return this.#state;
+  }
+
+  async #replaceHandles(next: Map<Ref, ElementHandle>): Promise<void> {
+    const previous = this.#handles;
+    this.#handles = next;
+    await Promise.all([...previous.values()].map((handle) => handle.dispose().catch(() => undefined)));
+  }
+
+  /** Current password values, so dialog text never repeats one. */
+  async #passwordValues(): Promise<string[]> {
+    const values: string[] = [];
+    for (const frame of this.#current().frames()) {
+      const found = await withTimeout(
+        frame.evaluate(dom.passwordValues).catch(() => [] as unknown),
+        EVALUATE_MS,
+        [] as unknown,
+      );
+      values.push(...stringList(found));
+    }
+    return values;
   }
 
   async #target(ref: Ref): Promise<{ handle: ElementHandle; element: PageElement }> {
     const element = this.#state?.elements.find((item) => item.ref === ref);
     const handle = this.#handles.get(ref);
     if (element === undefined || handle === undefined) {
-      throw new Error(`${ref} is not on the page. Look again to get current refs.`);
+      throw new BrowserError(`${ref} is not on the page. Look again to get current refs.`);
     }
     const connected = await handle.evaluate(dom.isConnected).catch(() => false);
-    if (!connected) throw new Error(`${ref} is no longer on the page. Look again to get current refs.`);
+    if (!connected)
+      throw new BrowserError(`${ref} is no longer on the page. Look again to get current refs.`);
     return { handle, element };
   }
 
@@ -620,7 +742,7 @@ export class Session implements BrowserSession {
     try {
       await step();
     } catch {
-      throw new Error(failure);
+      throw new BrowserError(failure);
     }
   }
 

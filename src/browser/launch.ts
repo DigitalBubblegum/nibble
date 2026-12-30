@@ -1,5 +1,6 @@
 import type { BrowserContextOptions, LaunchOptions } from "playwright";
 import type { LoginState } from "../contracts.ts";
+import { BrowserError } from "./errors.ts";
 
 type StorageState = Exclude<NonNullable<BrowserContextOptions["storageState"]>, string>;
 type Cookie = StorageState["cookies"][number];
@@ -17,10 +18,10 @@ export function launchOptions(proxyUrl: string, visible: boolean): LaunchOptions
   try {
     parsed = new URL(proxyUrl);
   } catch {
-    throw new Error("The egress proxy URL is invalid. Restart egress.");
+    throw new BrowserError("The egress proxy URL is invalid. Restart egress.");
   }
   if (parsed.protocol !== "http:") {
-    throw new Error("The egress proxy must be an http proxy. Restart egress.");
+    throw new BrowserError("The egress proxy must be an http proxy. Restart egress.");
   }
   return {
     headless: !visible,
@@ -50,17 +51,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function text(record: Record<string, unknown>, name: string): string {
   const value = record[name];
-  if (typeof value !== "string") throw new Error(INVALID);
+  if (typeof value !== "string") throw new BrowserError(INVALID);
   return value;
 }
 
 function cookieOf(value: unknown): Cookie {
-  if (!isRecord(value)) throw new Error(INVALID);
+  if (!isRecord(value)) throw new BrowserError(INVALID);
   const { expires, httpOnly, secure, sameSite } = value;
   if (typeof expires !== "number" || typeof httpOnly !== "boolean" || typeof secure !== "boolean") {
-    throw new Error(INVALID);
+    throw new BrowserError(INVALID);
   }
-  if (sameSite !== "Strict" && sameSite !== "Lax" && sameSite !== "None") throw new Error(INVALID);
+  if (sameSite !== "Strict" && sameSite !== "Lax" && sameSite !== "None") throw new BrowserError(INVALID);
   return {
     name: text(value, "name"),
     value: text(value, "value"),
@@ -74,9 +75,9 @@ function cookieOf(value: unknown): Cookie {
 }
 
 function originOf(value: unknown): Origin {
-  if (!isRecord(value) || !Array.isArray(value["localStorage"])) throw new Error(INVALID);
+  if (!isRecord(value) || !Array.isArray(value["localStorage"])) throw new BrowserError(INVALID);
   const localStorage = value["localStorage"].map((item: unknown) => {
-    if (!isRecord(item)) throw new Error(INVALID);
+    if (!isRecord(item)) throw new BrowserError(INVALID);
     return { name: text(item, "name"), value: text(item, "value") };
   });
   return { origin: text(value, "origin"), localStorage };
@@ -85,6 +86,6 @@ function originOf(value: unknown): Origin {
 /** Validates a login before it reaches Chromium. Held in memory only. */
 export function loginStorage(login: LoginState): StorageState {
   const { cookies, origins } = login;
-  if (!Array.isArray(cookies) || !Array.isArray(origins)) throw new Error(INVALID);
+  if (!Array.isArray(cookies) || !Array.isArray(origins)) throw new BrowserError(INVALID);
   return { cookies: cookies.map(cookieOf), origins: origins.map(originOf) };
 }
