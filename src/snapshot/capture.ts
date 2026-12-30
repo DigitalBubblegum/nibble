@@ -277,9 +277,13 @@ function childOptions(node: AriaNode): string[] {
   return options;
 }
 
+/** Native inputs Chromium builds from spinbutton fields, stepped with arrow keys like a number input. */
+const DATE_TIME_TYPES = new Set(["date", "time", "datetime-local", "month", "week"]);
+
 function roleOf(role: string, tag: string, type: string): string {
   if (type === "file") return "file";
   if (tag === "select") return "select";
+  if (tag === "input" && role === "textbox" && DATE_TIME_TYPES.has(type)) return "spinbutton";
   if (role === "textbox" || role === "searchbox") return "text";
   return role;
 }
