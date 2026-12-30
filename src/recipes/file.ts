@@ -1,4 +1,5 @@
 import type { ElementKey, Recipe, RecipeStep } from "../contracts.ts";
+import { isNamedKey } from "./keys.ts";
 import { RecipeNames } from "./names.ts";
 import { RecipeUrls } from "./urls.ts";
 
@@ -63,8 +64,8 @@ export class RecipeFile {
     }
     if (raw.kind === "press") {
       this.onlyKeys(raw, ["kind", "target", "key"]);
-      if (typeof raw.key !== "string" || raw.key === "") {
-        throw this.invalid(`step ${String(index + 1)} needs a key`);
+      if (typeof raw.key !== "string" || !isNamedKey(raw.key)) {
+        throw this.invalid(`step ${String(index + 1)} needs a named key such as Enter`);
       }
       return { kind: "press", target, key: raw.key };
     }

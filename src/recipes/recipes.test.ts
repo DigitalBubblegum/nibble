@@ -499,3 +499,116 @@ test("list skips a malformed recipe file and still returns valid recipes", async
     ["job-apply"],
   );
 });
+
+test("save fails for a typed character key and the error omits it", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const code = key("textbox", "Code");
+  const steps: PerformedStep[] = [
+    { action: { kind: "press", ref: "e1", key: "Shift+Q" }, target: code },
+    { action: { kind: "press", ref: "e1", key: "7" }, target: code },
+  ];
+  await assert.rejects(recipes.save("code", START, steps), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /step 1/);
+    assert.doesNotMatch(error.message, /Shift\+Q|"7"/);
+    return true;
+  });
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test("named keys with modifiers can still be recorded", async () => {
+  const { recipes } = await tempRecipes();
+  const field = key("textbox", "Skills");
+  const saved = await recipes.save("keys", START, [
+    { action: { kind: "press", ref: "e1", key: "Shift+Tab" }, target: field },
+    { action: { kind: "press", ref: "e1", key: "Enter" }, target: field },
+  ]);
+  assert.deepEqual(
+    saved.steps.map((step) => (step.kind === "press" ? step.key : "")),
+    ["Shift+Tab", "Enter"],
+  );
+});
+
+test("the loader refuses a press step with a typed character key", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const recipe = {
+    version: 1,
+    name: "typed",
+    startUrl: START,
+    params: {},
+    steps: [{ kind: "press", target: key("textbox", "Code"), key: "4" }],
+  };
+  await writeFile(join(dir, "typed.json"), JSON.stringify(recipe));
+  await assert.rejects(recipes.load("typed"));
+});
+
+test("save fails when a click chooses an option and no marker is stored", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const steps: PerformedStep[] = [
+    { action: { kind: "click", ref: "e1" }, target: key("button", "Preferred shift") },
+    { action: { kind: "click", ref: "e2" }, target: key("option", MARK_SELECT) },
+  ];
+  await assert.rejects(recipes.save("choice", START, steps), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /step 2/);
+    assert.ok(!error.message.includes(MARK_SELECT));
+    return true;
+  });
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test("save fails when a target's name contains a value entered in the same run", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const steps: PerformedStep[] = [
+    { action: { kind: "fill", ref: "e1", value: MARK_FILL }, target: key("combobox", "City") },
+    { action: { kind: "click", ref: "e2" }, target: key("button", `Use ${MARK_FILL}, KA`) },
+  ];
+  await assert.rejects(recipes.save("city", START, steps), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.ok(!error.message.includes(MARK_FILL));
+    return true;
+  });
+  const upload: PerformedStep[] = [
+    {
+      action: { kind: "upload", ref: "e1", path: `/tmp/${MARK_UPLOAD}.pdf` },
+      target: key("button", "Resume"),
+    },
+    { action: { kind: "click", ref: "e2" }, target: key("button", `Remove ${MARK_UPLOAD}.pdf`) },
+  ];
+  await assert.rejects(recipes.save("upload", START, upload));
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test("an error thrown by run has the replay's values removed", async () => {
+  const { recipes } = await tempRecipes();
+  const saved = await recipes.save("job-apply", START, recordedForm());
+  const params = { ...replayParams(), first_name: MARK_FIRST };
+  const result = await recipes.replay(
+    saved,
+    params,
+    () => liveForm(),
+    (action) =>
+      action.kind === "fill"
+        ? Promise.reject(new Error(`could not type ${action.value} into the field`))
+        : Promise.resolve(),
+  );
+  assert.ok(!result.ok);
+  assert.equal(result.step, 1);
+  assert.ok(!result.reason.includes(MARK_FIRST));
+  assert.match(result.reason, /could not type \[value\] into the field/);
+});
+
+test("an error thrown by run during refill has the step values removed", async () => {
+  const { recipes } = await tempRecipes();
+  const result = await recipes.refill(
+    recordedForm(),
+    () => liveForm(),
+    (action) =>
+      action.kind === "upload"
+        ? Promise.reject(new Error(`ENOENT: no such file ${action.path}`))
+        : Promise.resolve(),
+  );
+  assert.ok(!result.ok);
+  assert.equal(result.step, 4);
+  assert.ok(!result.reason.includes(MARK_UPLOAD));
+});

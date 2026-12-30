@@ -45,7 +45,12 @@ export class Replay {
         }
         await run(action);
       } catch (error) {
-        return this.fail(number, error, step.kind === "goto" ? undefined : step.target);
+        return this.fail(
+          number,
+          error,
+          step.kind === "goto" ? undefined : step.target,
+          this.paramValues(params),
+        );
       }
     }
     return { ok: true };
@@ -61,7 +66,7 @@ export class Replay {
       try {
         await run(this.refillAction(step, current()));
       } catch (error) {
-        return this.fail(number, error, step.target);
+        return this.fail(number, error, step.target, this.stepValues(steps));
       }
     }
     return { ok: true };
@@ -164,8 +169,27 @@ export class Replay {
     );
   }
 
-  private fail(step: number, error: unknown, target?: ElementKey): ReplayResult {
-    const detail = error instanceof Error ? error.message : "replay failed";
+  private paramValues(params: Record<string, ParamValue>): string[] {
+    return Object.values(params).flatMap((value) => (typeof value === "boolean" ? [] : value));
+  }
+
+  private stepValues(steps: PerformedStep[]): string[] {
+    return steps.flatMap(({ action }) => {
+      if (action.kind === "fill") return [action.value];
+      if (action.kind === "select") return action.values;
+      if (action.kind === "upload") return [action.path];
+      return [];
+    });
+  }
+
+  /** Removes every given value from an error message, longest first. */
+  private scrub(message: string, values: string[]): string {
+    const sorted = values.filter((value) => value !== "").sort((left, right) => right.length - left.length);
+    return sorted.reduce((text, value) => text.split(value).join("[value]"), message);
+  }
+
+  private fail(step: number, error: unknown, target?: ElementKey, values: string[] = []): ReplayResult {
+    const detail = this.scrub(error instanceof Error ? error.message : "replay failed", values);
     const where = target === undefined ? "" : ` Target ${target.role} "${target.label}".`;
     return { ok: false, step, reason: `Step ${String(step)} failed.${where} ${detail}` };
   }
