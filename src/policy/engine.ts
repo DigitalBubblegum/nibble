@@ -57,6 +57,10 @@ export class PolicyEngine implements Policy {
       }
     }
 
+    if (classified === "password") {
+      return this.verdict("deny", "password", "Password fills are always denied.");
+    }
+
     if (classified === "irreversible" && this.rules.dryRun) {
       return this.verdict("deny", "irreversible", "dryRun denies irreversible actions.");
     }
