@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import type { Action, ActionClass, Effect, ElementKey, PageElement, PageState, Rules } from "../contracts.ts";
+import { PolicyEngine } from "./engine.ts";
 import { createActionLog, loadPolicy } from "./index.ts";
 
 const PAGE = "https://jobs.example.test/apply?session=MARKER_QUERY#MARKER_FRAG";
@@ -619,4 +620,65 @@ test("missing rules file uses defaults", async () => {
     irreversible: "ask",
     password: "deny",
   });
+});
+
+test("a rules file cannot allow or ask for password fills", async () => {
+  for (const approval of ["everything", "final", "yolo"]) {
+    for (const effect of ["allow", "ask"]) {
+      const file = await writeRules(`password-${approval}-${effect}.json`, {
+        ...defaults,
+        approval,
+        actions: { password: effect },
+      });
+      await assert.rejects(() => loadPolicy(file), /password/i, `${approval} with password ${effect}`);
+    }
+  }
+
+  const explicitDeny = await policyFrom("password-deny.json", {
+    ...defaults,
+    approval: "yolo",
+    actions: { password: "deny" },
+  });
+  assert.equal(explicitDeny.rules.actions.password, "deny");
+  const verdict = await explicitDeny.checkAction(
+    { kind: "fill", ref: "e2", value: "secret" },
+    page([tableElements.password]),
+  );
+  assert.equal(verdict.class, "password");
+  assert.equal(verdict.effect, "deny");
+});
+
+test("password fills are denied even when the resolved rules say allow", async () => {
+  const rules: Rules = {
+    allowDomains: "any",
+    denyDomains: [],
+    allowPrivateHosts: [],
+    actions: {
+      navigate: "allow",
+      input: "allow",
+      click: "allow",
+      upload: "allow",
+      irreversible: "allow",
+      password: "allow",
+    },
+    uploadRoots: [],
+    dryRun: false,
+  };
+  const policy = new PolicyEngine(rules);
+  const verdict = await policy.checkAction(
+    { kind: "fill", ref: "e2", value: "secret" },
+    page([tableElements.password]),
+  );
+  assert.equal(verdict.class, "password");
+  assert.equal(verdict.effect, "deny");
+});
+
+test("the password field check ignores upper and lower case", async () => {
+  const policy = await policyFrom("password-case.json", { ...defaults, approval: "yolo" });
+  for (const inputType of ["password", "Password", "PASSWORD", "pAsSwOrD"]) {
+    const field = element({ ref: "p1", key: key("textbox", "Secret"), inputType });
+    const verdict = await policy.checkAction({ kind: "fill", ref: "p1", value: "secret" }, page([field]));
+    assert.equal(verdict.class, "password", inputType);
+    assert.equal(verdict.effect, "deny", inputType);
+  }
 });

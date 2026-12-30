@@ -178,6 +178,11 @@ export class RulesLoader {
           `Security rules at ${securityFile} have an invalid effect for ${key}. Use allow, ask or deny.`,
         );
       }
+      if (key === "password" && effect !== "deny") {
+        throw new Error(
+          `Security rules at ${securityFile} set password to ${effect}. Password fills are always denied; remove it or set it to deny.`,
+        );
+      }
       actions[key] = effect;
     }
     return actions;

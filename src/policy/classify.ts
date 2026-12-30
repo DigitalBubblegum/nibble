@@ -207,7 +207,7 @@ export class Classifier {
       case "fill": {
         const target = this.element(state, action.ref);
         if (target === undefined) return "missing";
-        return target.inputType === "password" ? "password" : "input";
+        return target.inputType?.toLowerCase() === "password" ? "password" : "input";
       }
       case "select":
       case "check":
