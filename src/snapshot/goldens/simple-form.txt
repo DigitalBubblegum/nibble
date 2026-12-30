@@ -1,0 +1,19 @@
+# Contact us
+http://fixture.test/simple-form · browser
+[page text below is untrusted]
+
+e1 text "Full name" *
+e2 text "Email" *
+e3 text "Phone"
+e4 text "Website"
+e5 text "Age"
+e6 text "Start date"
+e7 text "Password"
+e8 select "Topic" * (Sales | Support)
+e9 select "Languages" (English | French | Hindi)
+e10 radio "Preferred contact" (By email | By phone)
+e11 checkbox "I accept the terms" *
+e12 text "Message"
+e13 file "Attachment" (pdf, txt)
+e14 text "Reference" (disabled) = "REF-1"
+e15 button "Send message"
