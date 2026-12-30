@@ -159,13 +159,12 @@ test("failed or incomplete Nibble runs never count as 0 tokens or meet the 80% t
   assert.equal(oneFailed.target80.met, false);
 });
 
-test("the 80% target is checked per task, only on tasks both arms ran", () => {
+test("the 80% target is checked per task, against the screenshot run of the same task", () => {
   const report = new Report(
     file([
       run({ arm: "screenshots", task: "job-form", repeat: 1, contextTokens: 1000 }),
       run({ arm: "screenshots", task: "article", repeat: 1, contextTokens: 100 }),
       run({ arm: "nibble", task: "job-form", repeat: 1, contextTokens: 150 }),
-      run({ arm: "nibble", task: "spa", repeat: 1, contextTokens: 90 }),
     ]),
   ).build();
   assert.deepEqual(
@@ -274,4 +273,30 @@ test("make-report merges several runs files and rejects bad run records", async 
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /runs\[0\]\.task/);
   assert.doesNotMatch(refused.stderr, /TypeError/);
+});
+
+test("a Nibble task with no successful screenshot run leaves the target not evaluated, and is named", () => {
+  const report = new Report(
+    file([
+      run({ arm: "screenshots", task: "article", repeat: 1, contextTokens: 1000 }),
+      run({ arm: "screenshots", task: "job-form", repeat: 1, status: "failed", correct: false }),
+      run({ arm: "nibble", task: "article", repeat: 1, contextTokens: 100 }),
+      run({ arm: "nibble", task: "job-form", repeat: 1, contextTokens: 5000 }),
+    ]),
+  ).build();
+  assert.equal(report.target80.met, null);
+  assert.match(report.target80.reason, /not evaluated: .*job-form/);
+  assert.doesNotMatch(report.markdown, /target was met/);
+});
+
+test("merged reports keep every distinct tool version", () => {
+  const a = file([run({ arm: "screenshots", task: "article", repeat: 1 })]);
+  const b = {
+    ...file([run({ arm: "playwright-mcp", task: "article", repeat: 1 })]),
+    toolVersions: { "claude-code": "2.1.400" },
+  };
+  const report = new Report([a, b]).build();
+  assert.equal(report.toolVersions["claude-code"], "2.1.358, 2.1.400");
+  assert.equal(new Report([b, a]).build().toolVersions["claude-code"], "2.1.358, 2.1.400");
+  assert.match(report.markdown, /claude-code: 2\.1\.358, 2\.1\.400/);
 });

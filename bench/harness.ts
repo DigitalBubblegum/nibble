@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { Arms, type Arm } from "./arms.ts";
@@ -37,6 +37,10 @@ export interface HarnessResult {
   runs: RunRecord[];
   out?: string;
 }
+
+/** A tiny valid PDF, so form tasks can upload a resume. */
+const RESUME =
+  "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
 
 const MODEL_ID = /^[A-Za-z0-9._:[\]-]{1,100}$/;
 
@@ -85,6 +89,9 @@ export class Harness {
     await server.start();
     const work = await mkdtemp(join(tmpdir(), "nibble-bench-"));
     const mcpPath = join(work, "mcp.json");
+    // job-form needs a resume file, and browser tools upload only from inside the run folder.
+    const resumePath = join(work, catalog.applicant().resume);
+    await writeFile(resumePath, RESUME);
     await writeFile(mcpPath, JSON.stringify(arms.mcpConfig(arm)));
     const claude = new Claude("claude");
     const runs: RunRecord[] = [];
@@ -105,7 +112,7 @@ export class Harness {
         const task = catalog.get(taskId);
         for (let repeat = 1; repeat <= this.options.repeats; repeat += 1) {
           server.clearSubmissions();
-          const prompt = this.prompt(catalog, task.id, server.origin);
+          const prompt = this.prompt(catalog, task.id, server.origin, resumePath);
           const argv = claude.argv({
             prompt,
             arm,
@@ -160,6 +167,7 @@ export class Harness {
     } finally {
       await server.close();
       await save();
+      await rm(work, { recursive: true, force: true });
     }
     this.options.log(`Saved ${String(runs.length)} runs to ${out}.`);
     return { started: true, planned, runs, out };
@@ -190,7 +198,7 @@ export class Harness {
     return line === "" ? "unknown error" : line;
   }
 
-  prompt(catalog: Tasks, taskId: string, origin: string): string {
+  prompt(catalog: Tasks, taskId: string, origin: string, resumePath: string): string {
     const task = catalog.get(taskId);
     const applicant = catalog.applicant();
     const urls = task.pages.map((page) => `${origin}/${page}`).join("\n");
@@ -199,6 +207,7 @@ export class Harness {
       "Use only the local fixture pages below. Do not open any other site.",
       urls,
       `Invented applicant: ${JSON.stringify(applicant)}`,
+      `Upload this file where a form asks for a resume: ${resumePath}`,
       "For a read task, reply with the fact. For a form, submit it.",
     ].join("\n");
   }

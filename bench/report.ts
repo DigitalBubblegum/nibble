@@ -123,8 +123,19 @@ export class Report {
     const models = Report.unique(this.files.map((file) => file.model));
     const reportedModels = Report.unique(this.files.flatMap((file) => file.reportedModels));
     const target80 = this.target(cells, models, reportedModels);
+    // Keep every distinct version, so a tool that updated between arm runs is visible in the report.
+    const seen = new Map<string, Set<string>>();
+    for (const file of this.files) {
+      for (const [tool, version] of Object.entries(file.toolVersions)) {
+        const values = seen.get(tool) ?? new Set<string>();
+        for (const part of version.split(", ")) values.add(part);
+        seen.set(tool, values);
+      }
+    }
     const toolVersions: Record<string, string> = {};
-    for (const file of this.files) Object.assign(toolVersions, file.toolVersions);
+    for (const [tool, values] of [...seen.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      toolVersions[tool] = [...values].sort().join(", ");
+    }
     const totals = {
       usage: Report.sumUsage(kept),
       costUsd: Report.sumCost(kept),
@@ -189,8 +200,11 @@ export class Report {
       return notEvaluated("Nibble or screenshot results are missing.");
     }
     const compared = nibble.filter((cell) => shots.get(cell.task)?.context != null);
-    if (compared.length === 0) {
-      return notEvaluated("no task has both Nibble runs and a successful screenshot run.");
+    const skipped = nibble.filter((cell) => !compared.includes(cell)).map((cell) => cell.task);
+    if (skipped.length > 0) {
+      return notEvaluated(
+        `these Nibble tasks have no successful screenshot run to compare against: ${skipped.join(", ")}.`,
+      );
     }
 
     const failed = compared.filter((cell) => cell.succeeded < cell.n);

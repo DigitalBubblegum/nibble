@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { Arms, PLAYWRIGHT_MCP_VERSION } from "./arms.ts";
 import { Claude, type ClaudeClient, type ClaudeRunResult } from "./claude.ts";
@@ -209,4 +209,66 @@ test("tasks cover read, form and volume work on the fixture pages", () => {
   for (const id of ["article", "spa", "job-form", "framed-form", "multi-step", "volume"]) {
     assert.ok(ids.includes(id), id);
   }
+});
+
+test("form runs get a resume file in the run folder, named in the prompt", async () => {
+  let seen: { prompt: string; resume: string } | undefined;
+  const client: ClaudeClient = {
+    run: async ({ argv, cwd }) => {
+      const prompt = argv[argv.indexOf("-p") + 1] ?? "";
+      seen = { prompt, resume: await readFile(join(cwd, "resume.pdf"), "utf8") };
+      return { stdout: "", stderr: "", exitCode: 0, durationMs: 1 };
+    },
+  };
+  await runOnce(client, "playwright-mcp", "job-form");
+  assert.ok(seen);
+  assert.match(seen.resume, /^%PDF-/);
+  assert.match(seen.prompt, /resume: .*resume\.pdf/);
+});
+
+test("a relative --claude script path still runs from the temporary run folder", async () => {
+  const dir = await mkdtemp(join(process.cwd(), "bench", ".tmp-stub-"));
+  try {
+    const recorded = await readFile(new URL("./recorded/success.jsonl", import.meta.url), "utf8");
+    await writeFile(join(dir, "stub.mjs"), `process.stdout.write(${JSON.stringify(recorded)});\n`);
+    const out = join(dir, "runs.json");
+    const relative = join("bench", basename(dir), "stub.mjs");
+    const result = spawnSync(
+      process.execPath,
+      [
+        "bench/run.ts",
+        "--arm",
+        "playwright-mcp",
+        "--task",
+        "article",
+        "--repeats",
+        "1",
+        "--yes",
+        "--claude",
+        relative,
+        "--out",
+        out,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const saved = RunsFileReader.parse(JSON.parse(await readFile(out, "utf8")) as unknown);
+    assert.equal(saved.runs[0]?.status, "complete");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("without a terminal the run command refuses in one line, with no stack trace", () => {
+  const result = spawnSync(
+    process.execPath,
+    ["bench/run.ts", "--arm", "playwright-mcp", "--task", "article"],
+    {
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "pipe"],
+    },
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Refusing to start without a terminal/);
+  assert.doesNotMatch(result.stderr, /at .*\.ts:\d+/);
 });

@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline/promises";
-import { stdin, stdout } from "node:process";
+import { resolve } from "node:path";
+import { stderr, stdin, stdout } from "node:process";
 import { Claude } from "./claude.ts";
 import { DEFAULT_MODEL, Harness } from "./harness.ts";
 
@@ -79,19 +80,28 @@ async function confirm(yes: boolean): Promise<boolean> {
   return answer.trim().toLowerCase() === "yes";
 }
 
-const cli = parse(process.argv.slice(2));
-const result = await Harness.run({
-  arm: cli.arm,
-  repeats: cli.repeats,
-  tasks: cli.tasks,
-  confirm: () => confirm(cli.yes),
-  log: (line) => {
-    stdout.write(`${line}\n`);
-  },
-  claude: new Claude(cli.claude).client(),
-  model: cli.model,
-  claudeCommand: cli.claude,
-  ...(cli.out === undefined ? {} : { out: cli.out }),
-  ...(cli.maxBudgetUsd === undefined ? {} : { maxBudgetUsd: cli.maxBudgetUsd }),
-});
-if (!result.started) process.exit(2);
+let started = false;
+try {
+  const cli = parse(process.argv.slice(2));
+  // Runs start in a temporary folder, so a script path must not stay relative.
+  const command = /[\\/]/.test(cli.claude) ? resolve(cli.claude) : cli.claude;
+  const result = await Harness.run({
+    arm: cli.arm,
+    repeats: cli.repeats,
+    tasks: cli.tasks,
+    confirm: () => confirm(cli.yes),
+    log: (line) => {
+      stdout.write(`${line}\n`);
+    },
+    claude: new Claude(command).client(),
+    model: cli.model,
+    claudeCommand: command,
+    ...(cli.out === undefined ? {} : { out: cli.out }),
+    ...(cli.maxBudgetUsd === undefined ? {} : { maxBudgetUsd: cli.maxBudgetUsd }),
+  });
+  started = result.started;
+} catch (error: unknown) {
+  stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  process.exit(1);
+}
+if (!started) process.exit(2);
