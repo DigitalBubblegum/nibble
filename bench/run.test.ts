@@ -152,6 +152,14 @@ test("Playwright MCP is pinned and agent-browser loads no MCP server", () => {
   assert.deepEqual(arms.mcpConfig(arms.get("agent-browser")), { mcpServers: {} });
 });
 
+test("the screenshots arm gets no text snapshot of the page with its tool results", () => {
+  const args = Arms.catalog().get("screenshots").mcp?.args ?? [];
+  assert.equal(args[args.indexOf("--snapshot-mode") + 1], "none");
+  assert.ok(args.indexOf("--snapshot-mode") > 0);
+  // Playwright MCP's own arm keeps its default text snapshots.
+  assert.ok(!(Arms.catalog().get("playwright-mcp").mcp?.args ?? []).includes("--snapshot-mode"));
+});
+
 test("unknown tasks and unavailable arms are refused before the owner is asked", async () => {
   let asked = false;
   const base = {
@@ -271,4 +279,11 @@ test("without a terminal the run command refuses in one line, with no stack trac
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Refusing to start without a terminal/);
   assert.doesNotMatch(result.stderr, /at .*\.ts:\d+/);
+});
+
+test("raw run streams are kept out of git, and runs files are not", () => {
+  const check = (path: string) =>
+    spawnSync("git", ["check-ignore", "--no-index", "-q", path], { encoding: "utf8" }).status;
+  assert.equal(check("bench/results/screenshots-2026-12-30.raw/screenshots-article-1.jsonl"), 0);
+  assert.equal(check("bench/results/screenshots-2026-12-30.json"), 1);
 });

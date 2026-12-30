@@ -1,0 +1,2 @@
+# Raw Claude Code streams stay local: they list local settings such as installed skills and plugins.
+*.raw/

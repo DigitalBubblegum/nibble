@@ -56,7 +56,8 @@ const arms: Arm[] = [
     mcp: {
       name: "playwright",
       command: "npx",
-      args: ["--yes", playwrightMcp, "--caps=vision", "--headless", "--isolated"],
+      // Without --snapshot-mode none, every action also returns the whole page as text.
+      args: ["--yes", playwrightMcp, "--caps=vision", "--snapshot-mode", "none", "--headless", "--isolated"],
     },
     available: true,
   },
