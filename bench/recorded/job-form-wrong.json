@@ -1,0 +1,15 @@
+{
+  "form": "job-form",
+  "fields": {
+    "first_name": ["Sam"],
+    "last_name": ["Example"],
+    "email": ["wrong@example.test"],
+    "resume": ["resume.pdf (9 bytes)"],
+    "country": ["Canada"],
+    "province": ["Quebec"],
+    "school": ["Example University"],
+    "sponsorship": ["no"],
+    "why": ["Tides."],
+    "salary": ["120000"]
+  }
+}
