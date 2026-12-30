@@ -975,3 +975,71 @@ test("a recipe refuses arrow presses on a captured number input", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("date and time inputs are reported as spinbutton, apart from text fields", async () => {
+  await page.setContent(`<!doctype html>
+    <html lang="en">
+      <head><title>Dates</title></head>
+      <body>
+        <label>Name <input name="name" /></label>
+        <label>Start date <input type="date" name="start" value="2026-01-15" required /></label>
+        <label>Call time <input type="time" name="call" /></label>
+        <label>Meeting <input type="datetime-local" name="meeting" /></label>
+        <label>Billing month <input type="month" name="billing" /></label>
+        <label>Sprint week <input type="week" name="sprint" /></label>
+      </body>
+    </html>`);
+  const { state } = await createSnapshotter().capture(page);
+  const byLabel = (label: string): PageElement | undefined =>
+    state.elements.find((element) => element.key.label === label);
+  assert.equal(byLabel("Name")?.key.role, "text");
+  for (const [label, type] of [
+    ["Start date", "date"],
+    ["Call time", "time"],
+    ["Meeting", "datetime-local"],
+    ["Billing month", "month"],
+    ["Sprint week", "week"],
+  ] as const) {
+    const field = byLabel(label);
+    assert.ok(field, label);
+    assert.equal(field.key.role, "spinbutton", label);
+    assert.equal(field.inputType, type, label);
+  }
+  const start = byLabel("Start date");
+  assert.ok(start);
+  assert.equal(start.value, "2026-01-15");
+  assert.equal(start.required, true);
+  const lines = render(state, browserOptions).split("\n");
+  assert.ok(lines.includes(`${start.ref} spinbutton "Start date" * = "2026-01-15"`));
+});
+
+test("a recipe refuses arrow presses on a captured date or time input", async () => {
+  await page.setContent(`<!doctype html>
+    <html lang="en">
+      <head><title>Dates</title></head>
+      <body>
+        <label>Start date <input type="date" name="start" /></label>
+        <label>Call time <input type="time" name="call" /></label>
+      </body>
+    </html>`);
+  const { state } = await createSnapshotter().capture(page);
+  const dir = await mkdtemp(join(tmpdir(), "nibble-snapshot-recipes-"));
+  try {
+    const recipes = createRecipes(dir);
+    for (const label of ["Start date", "Call time"]) {
+      const field = state.elements.find((element) => element.key.label === label);
+      assert.ok(field, label);
+      for (const key of ["ArrowUp", "ArrowDown", "PageUp", "End"]) {
+        await assert.rejects(
+          recipes.save("dates", "http://fixture.test/dates", [
+            { action: { kind: "press", ref: field.ref, key }, target: field.key },
+          ]),
+          /spinbutton/,
+        );
+      }
+    }
+    assert.deepEqual(await readdir(dir), []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
