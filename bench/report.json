@@ -1,0 +1,1705 @@
+{
+  "models": ["claude-sonnet-5-6"],
+  "reportedModels": ["claude-sonnet-5-6"],
+  "dates": ["2026-12-30"],
+  "toolVersions": {
+    "@playwright/mcp": "0.0.88",
+    "claude-code": "2.1.358"
+  },
+  "cells": [
+    {
+      "arm": "screenshots",
+      "task": "article",
+      "n": 5,
+      "succeeded": 5,
+      "correct": 5,
+      "context": {
+        "median": 1811,
+        "min": 1769,
+        "max": 1812
+      },
+      "fixedOverhead": {
+        "median": 12686,
+        "min": 12686,
+        "max": 12686
+      },
+      "durationMs": {
+        "median": 5256,
+        "min": 3758,
+        "max": 5333
+      },
+      "turns": {
+        "median": 3,
+        "min": 2,
+        "max": 3
+      },
+      "usage": {
+        "input": 28,
+        "cacheWrite": 20935,
+        "cacheRead": 166226,
+        "output": 417
+      },
+      "costUsd": 0.1091986
+    },
+    {
+      "arm": "screenshots",
+      "task": "spa",
+      "n": 5,
+      "succeeded": 5,
+      "correct": 5,
+      "context": {
+        "median": 1753,
+        "min": 1750,
+        "max": 1753
+      },
+      "fixedOverhead": {
+        "median": 12687,
+        "min": 12687,
+        "max": 12687
+      },
+      "durationMs": {
+        "median": 5229,
+        "min": 5069,
+        "max": 5271
+      },
+      "turns": {
+        "median": 3,
+        "min": 3,
+        "max": 3
+      },
+      "usage": {
+        "input": 30,
+        "cacheWrite": 8598,
+        "cacheRead": 191308,
+        "output": 465
+      },
+      "costUsd": 0.0616328
+    },
+    {
+      "arm": "screenshots",
+      "task": "job-form",
+      "n": 5,
+      "succeeded": 5,
+      "correct": 5,
+      "context": {
+        "median": 26623,
+        "min": 23993,
+        "max": 43143
+      },
+      "fixedOverhead": {
+        "median": 12683,
+        "min": 12683,
+        "max": 12683
+      },
+      "durationMs": {
+        "median": 49816,
+        "min": 47323,
+        "max": 103720
+      },
+      "turns": {
+        "median": 11,
+        "min": 10,
+        "max": 17
+      },
+      "usage": {
+        "input": 122,
+        "cacheWrite": 145185,
+        "cacheRead": 1563573,
+        "output": 2054
+      },
+      "costUsd": 1.0913113
+    },
+    {
+      "arm": "screenshots",
+      "task": "framed-form",
+      "n": 5,
+      "succeeded": 5,
+      "correct": 5,
+      "context": {
+        "median": 10970,
+        "min": 8745,
+        "max": 10982
+      },
+      "fixedOverhead": {
+        "median": 12685,
+        "min": 12685,
+        "max": 12685
+      },
+      "durationMs": {
+        "median": 22557,
+        "min": 21639,
+        "max": 24037
+      },
+      "turns": {
+        "median": 5,
+        "min": 5,
+        "max": 6
+      },
+      "usage": {
+        "input": 54,
+        "cacheWrite": 52240,
+        "cacheRead": 413948,
+        "output": 1098
+      },
+      "costUsd": 0.3757028
+    },
+    {
+      "arm": "screenshots",
+      "task": "multi-step",
+      "n": 5,
+      "succeeded": 5,
+      "correct": 5,
+      "context": {
+        "median": 14775,
+        "min": 12730,
+        "max": 16329
+      },
+      "fixedOverhead": {
+        "median": 12688,
+        "min": 12688,
+        "max": 12688
+      },
+      "durationMs": {
+        "median": 27872,
+        "min": 25000,
+        "max": 31447
+      },
+      "turns": {
+        "median": 7,
+        "min": 6,
+        "max": 9
+      },
+      "usage": {
+        "input": 72,
+        "cacheWrite": 72484,
+        "cacheRead": 636132,
+        "output": 1594
+      },
+      "costUsd": 0.5022232
+    },
+    {
+      "arm": "screenshots",
+      "task": "volume",
+      "n": 5,
+      "succeeded": 2,
+      "correct": 2,
+      "context": {
+        "median": 100807,
+        "min": 94106,
+        "max": 107508
+      },
+      "fixedOverhead": {
+        "median": 12866,
+        "min": 12866,
+        "max": 12866
+      },
+      "durationMs": {
+        "median": 233056,
+        "min": 218231,
+        "max": 247881
+      },
+      "turns": {
+        "median": 23.5,
+        "min": 19,
+        "max": 28
+      },
+      "usage": {
+        "input": 236,
+        "cacheWrite": 550807,
+        "cacheRead": 6696376,
+        "output": 2088
+      },
+      "costUsd": 4.7389476
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "article",
+      "n": 5,
+      "succeeded": 5,
+      "correct": 5,
+      "context": {
+        "median": 1217,
+        "min": 1196,
+        "max": 1217
+      },
+      "fixedOverhead": {
+        "median": 11558,
+        "min": 11558,
+        "max": 11558
+      },
+      "durationMs": {
+        "median": 4876,
+        "min": 4611,
+        "max": 5517
+      },
+      "turns": {
+        "median": 3,
+        "min": 3,
+        "max": 3
+      },
+      "usage": {
+        "input": 30,
+        "cacheWrite": 9033,
+        "cacheRead": 171661,
+        "output": 429
+      },
+      "costUsd": 0.0602081
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "spa",
+      "n": 5,
+      "succeeded": 5,
+      "correct": 5,
+      "context": {
+        "median": 506,
+        "min": 506,
+        "max": 507
+      },
+      "fixedOverhead": {
+        "median": 11559,
+        "min": 11559,
+        "max": 11559
+      },
+      "durationMs": {
+        "median": 5434,
+        "min": 5238,
+        "max": 5544
+      },
+      "turns": {
+        "median": 3,
+        "min": 3,
+        "max": 3
+      },
+      "usage": {
+        "input": 30,
+        "cacheWrite": 3064,
+        "cacheRead": 174256,
+        "output": 335
+      },
+      "costUsd": 0.03908160000000001
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "job-form",
+      "n": 5,
+      "succeeded": 5,
+      "correct": 5,
+      "context": {
+        "median": 8387,
+        "min": 8160,
+        "max": 13265
+      },
+      "fixedOverhead": {
+        "median": 11555,
+        "min": 11555,
+        "max": 11555
+      },
+      "durationMs": {
+        "median": 22510,
+        "min": 19878,
+        "max": 31734
+      },
+      "turns": {
+        "median": 8,
+        "min": 7,
+        "max": 10
+      },
+      "usage": {
+        "input": 82,
+        "cacheWrite": 47011,
+        "cacheRead": 597875,
+        "output": 1420
+      },
+      "costUsd": 0.3234555
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "framed-form",
+      "n": 5,
+      "succeeded": 5,
+      "correct": 5,
+      "context": {
+        "median": 1702,
+        "min": 1623,
+        "max": 1716
+      },
+      "fixedOverhead": {
+        "median": 11557,
+        "min": 11557,
+        "max": 11557
+      },
+      "durationMs": {
+        "median": 11473,
+        "min": 9945,
+        "max": 11834
+      },
+      "turns": {
+        "median": 5,
+        "min": 4,
+        "max": 5
+      },
+      "usage": {
+        "input": 48,
+        "cacheWrite": 8481,
+        "cacheRead": 287202,
+        "output": 1015
+      },
+      "costUsd": 0.08802020000000002
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "multi-step",
+      "n": 5,
+      "succeeded": 5,
+      "correct": 5,
+      "context": {
+        "median": 2583,
+        "min": 2472,
+        "max": 2625
+      },
+      "fixedOverhead": {
+        "median": 11560,
+        "min": 11560,
+        "max": 11560
+      },
+      "durationMs": {
+        "median": 13743,
+        "min": 13705,
+        "max": 13843
+      },
+      "turns": {
+        "median": 6,
+        "min": 6,
+        "max": 6
+      },
+      "usage": {
+        "input": 60,
+        "cacheWrite": 12877,
+        "cacheRead": 367269,
+        "output": 1113
+      },
+      "costUsd": 0.12201490000000001
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "volume",
+      "n": 5,
+      "succeeded": 5,
+      "correct": 5,
+      "context": {
+        "median": 6847,
+        "min": 6369,
+        "max": 21351
+      },
+      "fixedOverhead": {
+        "median": 11738,
+        "min": 11738,
+        "max": 11738
+      },
+      "durationMs": {
+        "median": 26492,
+        "min": 25550,
+        "max": 31480
+      },
+      "turns": {
+        "median": 6,
+        "min": 6,
+        "max": 7
+      },
+      "usage": {
+        "input": 64,
+        "cacheWrite": 57693,
+        "cacheRead": 452421,
+        "output": 1506
+      },
+      "costUsd": 0.3576821
+    }
+  ],
+  "totals": {
+    "usage": {
+      "input": 856,
+      "cacheWrite": 988408,
+      "cacheRead": 11718247,
+      "output": 13534
+    },
+    "costUsd": 7.869478700000001,
+    "runs": 60
+  },
+  "failures": [
+    {
+      "arm": "screenshots",
+      "task": "volume",
+      "repeat": 1,
+      "status": "complete",
+      "correct": false,
+      "contextTokens": 111849,
+      "fixedOverhead": 12866,
+      "usage": {
+        "input": 48,
+        "cacheWrite": 112500,
+        "cacheRead": 1417389,
+        "output": 503
+      },
+      "costUsd": 0.9814149000000002,
+      "durationMs": 266195,
+      "turns": 24,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-volume-1.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "volume",
+      "repeat": 4,
+      "status": "failed",
+      "correct": false,
+      "contextTokens": 117482,
+      "fixedOverhead": 12866,
+      "usage": {
+        "input": 46,
+        "cacheWrite": 117314,
+        "cacheRead": 1377762,
+        "output": 197
+      },
+      "costUsd": 1.0346442000000002,
+      "durationMs": 296245,
+      "turns": 23,
+      "dropped": false,
+      "error": "Claude Code exited 1",
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-volume-4.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "volume",
+      "repeat": 5,
+      "status": "failed",
+      "correct": false,
+      "contextTokens": 120016,
+      "fixedOverhead": 12866,
+      "usage": {
+        "input": 48,
+        "cacheWrite": 119916,
+        "cacheRead": 1362943,
+        "output": 360
+      },
+      "costUsd": 1.0110943000000001,
+      "durationMs": 266135,
+      "turns": 24,
+      "dropped": false,
+      "error": "Claude Code exited 1",
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-volume-5.jsonl"
+    }
+  ],
+  "dropped": [],
+  "target80": {
+    "met": null,
+    "saving": null,
+    "perTask": [],
+    "reason": "The 80% target was not evaluated: Nibble or screenshot results are missing."
+  },
+  "runs": [
+    {
+      "arm": "screenshots",
+      "task": "article",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1769,
+      "fixedOverhead": 12686,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 14429,
+        "cacheRead": 25558,
+        "output": 90
+      },
+      "costUsd": 0.062093800000000005,
+      "durationMs": 5333,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-article-1.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "article",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1811,
+      "fixedOverhead": 12686,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1714,
+        "cacheRead": 38304,
+        "output": 90
+      },
+      "costUsd": 0.012508400000000001,
+      "durationMs": 5142,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-article-2.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "article",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1774,
+      "fixedOverhead": 12686,
+      "usage": {
+        "input": 4,
+        "cacheWrite": 1750,
+        "cacheRead": 25368,
+        "output": 57
+      },
+      "costUsd": 0.0110848,
+      "durationMs": 3758,
+      "turns": 2,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-article-3.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "article",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1812,
+      "fixedOverhead": 12686,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1521,
+        "cacheRead": 38498,
+        "output": 90
+      },
+      "costUsd": 0.0117558,
+      "durationMs": 5256,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-article-4.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "article",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1812,
+      "fixedOverhead": 12686,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1521,
+        "cacheRead": 38498,
+        "output": 90
+      },
+      "costUsd": 0.0117558,
+      "durationMs": 5281,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-article-5.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "spa",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1750,
+      "fixedOverhead": 12687,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 2563,
+        "cacheRead": 37415,
+        "output": 93
+      },
+      "costUsd": 0.015615500000000001,
+      "durationMs": 5069,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-spa-1.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "spa",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1753,
+      "fixedOverhead": 12687,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1652,
+        "cacheRead": 38330,
+        "output": 93
+      },
+      "costUsd": 0.012063,
+      "durationMs": 5248,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-spa-2.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "spa",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1753,
+      "fixedOverhead": 12687,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1461,
+        "cacheRead": 38521,
+        "output": 93
+      },
+      "costUsd": 0.011318100000000001,
+      "durationMs": 5086,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-spa-3.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "spa",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1753,
+      "fixedOverhead": 12687,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1461,
+        "cacheRead": 38521,
+        "output": 93
+      },
+      "costUsd": 0.011318100000000001,
+      "durationMs": 5229,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-spa-4.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "spa",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1753,
+      "fixedOverhead": 12687,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1461,
+        "cacheRead": 38521,
+        "output": 93
+      },
+      "costUsd": 0.011318100000000001,
+      "durationMs": 5271,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-spa-5.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "job-form",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 23993,
+      "fixedOverhead": 12683,
+      "usage": {
+        "input": 20,
+        "cacheWrite": 24562,
+        "cacheRead": 229487,
+        "output": 387
+      },
+      "costUsd": 0.18292669999999997,
+      "durationMs": 47323,
+      "turns": 10,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-job-form-1.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "job-form",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 25407,
+      "fixedOverhead": 12683,
+      "usage": {
+        "input": 22,
+        "cacheWrite": 24976,
+        "cacheRead": 262848,
+        "output": 512
+      },
+      "costUsd": 0.1876928,
+      "durationMs": 47333,
+      "turns": 11,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-job-form-2.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "job-form",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 26868,
+      "fixedOverhead": 12683,
+      "usage": {
+        "input": 24,
+        "cacheWrite": 26427,
+        "cacheRead": 284203,
+        "output": 537
+      },
+      "costUsd": 0.19577630000000001,
+      "durationMs": 49816,
+      "turns": 12,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-job-form-3.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "job-form",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 43143,
+      "fixedOverhead": 12683,
+      "usage": {
+        "input": 34,
+        "cacheWrite": 42982,
+        "cacheRead": 530377,
+        "output": 209
+      },
+      "costUsd": 0.32966369999999995,
+      "durationMs": 103720,
+      "turns": 17,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-job-form-4.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "job-form",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 26623,
+      "fixedOverhead": 12683,
+      "usage": {
+        "input": 22,
+        "cacheWrite": 26238,
+        "cacheRead": 256658,
+        "output": 409
+      },
+      "costUsd": 0.1952518,
+      "durationMs": 53339,
+      "turns": 11,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-job-form-5.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "framed-form",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 8745,
+      "fixedOverhead": 12685,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 9434,
+        "cacheRead": 86003,
+        "output": 282
+      },
+      "costUsd": 0.06780030000000001,
+      "durationMs": 21677,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-framed-form-1.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "framed-form",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 10976,
+      "fixedOverhead": 12685,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 10827,
+        "cacheRead": 93240,
+        "output": 231
+      },
+      "costUsd": 0.07857600000000001,
+      "durationMs": 24037,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-framed-form-2.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "framed-form",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 10880,
+      "fixedOverhead": 12685,
+      "usage": {
+        "input": 10,
+        "cacheWrite": 10592,
+        "cacheRead": 78128,
+        "output": 196
+      },
+      "costUsd": 0.0755508,
+      "durationMs": 21639,
+      "turns": 5,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-framed-form-3.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "framed-form",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 10982,
+      "fixedOverhead": 12685,
+      "usage": {
+        "input": 10,
+        "cacheWrite": 10708,
+        "cacheRead": 78335,
+        "output": 185
+      },
+      "costUsd": 0.07702550000000001,
+      "durationMs": 22909,
+      "turns": 5,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-framed-form-4.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "framed-form",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 10970,
+      "fixedOverhead": 12685,
+      "usage": {
+        "input": 10,
+        "cacheWrite": 10679,
+        "cacheRead": 78242,
+        "output": 204
+      },
+      "costUsd": 0.07675019999999999,
+      "durationMs": 22557,
+      "turns": 5,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-framed-form-5.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "multi-step",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 12798,
+      "fixedOverhead": 12688,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 13476,
+        "cacheRead": 98805,
+        "output": 268
+      },
+      "costUsd": 0.09162849999999999,
+      "durationMs": 25605,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-multi-step-1.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "multi-step",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 14775,
+      "fixedOverhead": 12688,
+      "usage": {
+        "input": 14,
+        "cacheWrite": 14474,
+        "cacheRead": 126310,
+        "output": 304
+      },
+      "costUsd": 0.101135,
+      "durationMs": 27872,
+      "turns": 7,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-multi-step-2.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "multi-step",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 12730,
+      "fixedOverhead": 12688,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 12408,
+        "cacheRead": 99508,
+        "output": 291
+      },
+      "costUsd": 0.08655679999999999,
+      "durationMs": 25000,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-multi-step-3.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "multi-step",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 16286,
+      "fixedOverhead": 12688,
+      "usage": {
+        "input": 16,
+        "cacheWrite": 15997,
+        "cacheRead": 149394,
+        "output": 325
+      },
+      "costUsd": 0.1101694,
+      "durationMs": 29295,
+      "turns": 8,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-multi-step-4.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "multi-step",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 16329,
+      "fixedOverhead": 12688,
+      "usage": {
+        "input": 18,
+        "cacheWrite": 16129,
+        "cacheRead": 162115,
+        "output": 406
+      },
+      "costUsd": 0.1127335,
+      "durationMs": 31447,
+      "turns": 9,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-multi-step-5.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "volume",
+      "repeat": 1,
+      "status": "complete",
+      "correct": false,
+      "contextTokens": 111849,
+      "fixedOverhead": 12866,
+      "usage": {
+        "input": 48,
+        "cacheWrite": 112500,
+        "cacheRead": 1417389,
+        "output": 503
+      },
+      "costUsd": 0.9814149000000002,
+      "durationMs": 266195,
+      "turns": 24,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-volume-1.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "volume",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 94106,
+      "fixedOverhead": 12866,
+      "usage": {
+        "input": 38,
+        "cacheWrite": 93731,
+        "cacheRead": 867547,
+        "output": 594
+      },
+      "costUsd": 0.7854646999999999,
+      "durationMs": 218231,
+      "turns": 19,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-volume-2.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "volume",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 107508,
+      "fixedOverhead": 12866,
+      "usage": {
+        "input": 56,
+        "cacheWrite": 107346,
+        "cacheRead": 1670735,
+        "output": 434
+      },
+      "costUsd": 0.9263295,
+      "durationMs": 247881,
+      "turns": 28,
+      "dropped": false,
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-volume-3.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "volume",
+      "repeat": 4,
+      "status": "failed",
+      "correct": false,
+      "contextTokens": 117482,
+      "fixedOverhead": 12866,
+      "usage": {
+        "input": 46,
+        "cacheWrite": 117314,
+        "cacheRead": 1377762,
+        "output": 197
+      },
+      "costUsd": 1.0346442000000002,
+      "durationMs": 296245,
+      "turns": 23,
+      "dropped": false,
+      "error": "Claude Code exited 1",
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-volume-4.jsonl"
+    },
+    {
+      "arm": "screenshots",
+      "task": "volume",
+      "repeat": 5,
+      "status": "failed",
+      "correct": false,
+      "contextTokens": 120016,
+      "fixedOverhead": 12866,
+      "usage": {
+        "input": 48,
+        "cacheWrite": 119916,
+        "cacheRead": 1362943,
+        "output": 360
+      },
+      "costUsd": 1.0110943000000001,
+      "durationMs": 266135,
+      "turns": 24,
+      "dropped": false,
+      "error": "Claude Code exited 1",
+      "rawFile": "screenshots-2026-12-30T07-42-03-612Z.raw/screenshots-volume-5.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "article",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1213,
+      "fixedOverhead": 11558,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 4553,
+        "cacheRead": 31545,
+        "output": 90
+      },
+      "costUsd": 0.0227085,
+      "durationMs": 5517,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-article-1.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "article",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1217,
+      "fixedOverhead": 11558,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1120,
+        "cacheRead": 35029,
+        "output": 90
+      },
+      "costUsd": 0.0093249,
+      "durationMs": 4876,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-article-2.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "article",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1217,
+      "fixedOverhead": 11558,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1120,
+        "cacheRead": 35029,
+        "output": 90
+      },
+      "costUsd": 0.0093249,
+      "durationMs": 4640,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-article-3.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "article",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1217,
+      "fixedOverhead": 11558,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1120,
+        "cacheRead": 35029,
+        "output": 90
+      },
+      "costUsd": 0.0093249,
+      "durationMs": 4611,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-article-4.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "article",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1196,
+      "fixedOverhead": 11558,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1120,
+        "cacheRead": 35029,
+        "output": 69
+      },
+      "costUsd": 0.0095249,
+      "durationMs": 5089,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-article-5.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "spa",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 506,
+      "fixedOverhead": 11559,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1344,
+        "cacheRead": 34120,
+        "output": 61
+      },
+      "costUsd": 0.01063,
+      "durationMs": 5374,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-spa-1.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "spa",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 507,
+      "fixedOverhead": 11559,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 430,
+        "cacheRead": 35034,
+        "output": 69
+      },
+      "costUsd": 0.0070654,
+      "durationMs": 5544,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-spa-2.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "spa",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 506,
+      "fixedOverhead": 11559,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 430,
+        "cacheRead": 35034,
+        "output": 68
+      },
+      "costUsd": 0.006865400000000001,
+      "durationMs": 5238,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-spa-3.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "spa",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 506,
+      "fixedOverhead": 11559,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 430,
+        "cacheRead": 35034,
+        "output": 68
+      },
+      "costUsd": 0.0071454000000000005,
+      "durationMs": 5434,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-spa-4.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "spa",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 507,
+      "fixedOverhead": 11559,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 430,
+        "cacheRead": 35034,
+        "output": 69
+      },
+      "costUsd": 0.007375400000000001,
+      "durationMs": 5510,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-spa-5.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "job-form",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 8160,
+      "fixedOverhead": 11555,
+      "usage": {
+        "input": 16,
+        "cacheWrite": 8993,
+        "cacheRead": 114575,
+        "output": 155
+      },
+      "costUsd": 0.0605015,
+      "durationMs": 22510,
+      "turns": 8,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-job-form-1.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "job-form",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 8214,
+      "fixedOverhead": 11555,
+      "usage": {
+        "input": 14,
+        "cacheWrite": 7936,
+        "cacheRead": 96605,
+        "output": 353
+      },
+      "costUsd": 0.0540925,
+      "durationMs": 19878,
+      "turns": 7,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-job-form-2.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "job-form",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 8387,
+      "fixedOverhead": 11555,
+      "usage": {
+        "input": 16,
+        "cacheWrite": 8102,
+        "cacheRead": 113014,
+        "output": 404
+      },
+      "costUsd": 0.059081400000000006,
+      "durationMs": 22571,
+      "turns": 8,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-job-form-3.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "job-form",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 9068,
+      "fixedOverhead": 11555,
+      "usage": {
+        "input": 16,
+        "cacheWrite": 8990,
+        "cacheRead": 115454,
+        "output": 171
+      },
+      "costUsd": 0.0605774,
+      "durationMs": 22337,
+      "turns": 8,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-job-form-4.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "job-form",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 13265,
+      "fixedOverhead": 11555,
+      "usage": {
+        "input": 20,
+        "cacheWrite": 12990,
+        "cacheRead": 158227,
+        "output": 337
+      },
+      "costUsd": 0.0892027,
+      "durationMs": 31734,
+      "turns": 10,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-job-form-5.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "framed-form",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1700,
+      "fixedOverhead": 11557,
+      "usage": {
+        "input": 10,
+        "cacheWrite": 2413,
+        "cacheRead": 59266,
+        "output": 227
+      },
+      "costUsd": 0.0205186,
+      "durationMs": 11303,
+      "turns": 5,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-framed-form-1.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "framed-form",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1623,
+      "fixedOverhead": 11557,
+      "usage": {
+        "input": 10,
+        "cacheWrite": 1544,
+        "cacheRead": 60233,
+        "output": 133
+      },
+      "costUsd": 0.0176093,
+      "durationMs": 11501,
+      "turns": 5,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-framed-form-2.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "framed-form",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1702,
+      "fixedOverhead": 11557,
+      "usage": {
+        "input": 10,
+        "cacheWrite": 1507,
+        "cacheRead": 60196,
+        "output": 222
+      },
+      "costUsd": 0.016987600000000002,
+      "durationMs": 11834,
+      "turns": 5,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-framed-form-3.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "framed-form",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1716,
+      "fixedOverhead": 11557,
+      "usage": {
+        "input": 8,
+        "cacheWrite": 1507,
+        "cacheRead": 47308,
+        "output": 203
+      },
+      "costUsd": 0.0157848,
+      "durationMs": 9945,
+      "turns": 4,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-framed-form-4.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "framed-form",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1714,
+      "fixedOverhead": 11557,
+      "usage": {
+        "input": 10,
+        "cacheWrite": 1510,
+        "cacheRead": 60199,
+        "output": 230
+      },
+      "costUsd": 0.0171199,
+      "durationMs": 11473,
+      "turns": 5,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-framed-form-5.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "multi-step",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 2583,
+      "fixedOverhead": 11560,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 3305,
+        "cacheRead": 72705,
+        "output": 260
+      },
+      "costUsd": 0.0271745,
+      "durationMs": 13733,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-multi-step-1.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "multi-step",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 2472,
+      "fixedOverhead": 11560,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 2393,
+        "cacheRead": 73641,
+        "output": 144
+      },
+      "costUsd": 0.0234501,
+      "durationMs": 13743,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-multi-step-2.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "multi-step",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 2472,
+      "fixedOverhead": 11560,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 2393,
+        "cacheRead": 73641,
+        "output": 144
+      },
+      "costUsd": 0.0237001,
+      "durationMs": 13705,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-multi-step-3.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "multi-step",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 2596,
+      "fixedOverhead": 11560,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 2393,
+        "cacheRead": 73641,
+        "output": 268
+      },
+      "costUsd": 0.0237001,
+      "durationMs": 13843,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-multi-step-4.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "multi-step",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 2625,
+      "fixedOverhead": 11560,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 2393,
+        "cacheRead": 73641,
+        "output": 297
+      },
+      "costUsd": 0.0239901,
+      "durationMs": 13840,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-multi-step-5.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "volume",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 16632,
+      "fixedOverhead": 11738,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 17422,
+        "cacheRead": 87623,
+        "output": 308
+      },
+      "costUsd": 0.09430430000000001,
+      "durationMs": 31480,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-volume-1.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "volume",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 6369,
+      "fixedOverhead": 11738,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 6058,
+        "cacheRead": 79466,
+        "output": 310
+      },
+      "costUsd": 0.0474426,
+      "durationMs": 25550,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-volume-2.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "volume",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 21351,
+      "fixedOverhead": 11738,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 21060,
+        "cacheRead": 93433,
+        "output": 281
+      },
+      "costUsd": 0.1090973,
+      "durationMs": 25877,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-volume-3.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "volume",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 6847,
+      "fixedOverhead": 11738,
+      "usage": {
+        "input": 14,
+        "cacheWrite": 6571,
+        "cacheRead": 95735,
+        "output": 307
+      },
+      "costUsd": 0.0539455,
+      "durationMs": 27347,
+      "turns": 7,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-volume-4.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "volume",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 6845,
+      "fixedOverhead": 11738,
+      "usage": {
+        "input": 14,
+        "cacheWrite": 6582,
+        "cacheRead": 96164,
+        "output": 300
+      },
+      "costUsd": 0.0528924,
+      "durationMs": 26492,
+      "turns": 7,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-volume-5.jsonl"
+    }
+  ],
+  "markdown": "# Nibble benchmark\n\nRequested model: claude-sonnet-5-6\nReported model: claude-sonnet-5-6\nDate: 2026-12-30\n\nTool versions:\n\n- @playwright/mcp: 0.0.88\n- claude-code: 2.1.358\n\nThe 80% target was not evaluated: Nibble or screenshot results are missing.\n\nToken, overhead, time and turn figures are the median (range) of runs that completed and were graded correct. Usage and cost are summed over every kept run, failures included. Usage is input / cache writes / cache reads / output.\n\n| Arm | Task | Succeeded | Context tokens | Fixed overhead | Time ms | Turns | Total usage | Cost |\n|---|---|---|---|---|---|---|---|---|\n| screenshots | article | 5/5 | 1811 (1769–1812) | 12686 (12686–12686) | 5256 (3758–5333) | 3 (2–3) | 28 / 20935 / 166226 / 417 | $0.1092 |\n| screenshots | spa | 5/5 | 1753 (1750–1753) | 12687 (12687–12687) | 5229 (5069–5271) | 3 (3–3) | 30 / 8598 / 191308 / 465 | $0.0616 |\n| screenshots | job-form | 5/5 | 26623 (23993–43143) | 12683 (12683–12683) | 49816 (47323–103720) | 11 (10–17) | 122 / 145185 / 1563573 / 2054 | $1.0913 |\n| screenshots | framed-form | 5/5 | 10970 (8745–10982) | 12685 (12685–12685) | 22557 (21639–24037) | 5 (5–6) | 54 / 52240 / 413948 / 1098 | $0.3757 |\n| screenshots | multi-step | 5/5 | 14775 (12730–16329) | 12688 (12688–12688) | 27872 (25000–31447) | 7 (6–9) | 72 / 72484 / 636132 / 1594 | $0.5022 |\n| screenshots | volume | 2/5 | 100807 (94106–107508) | 12866 (12866–12866) | 233056 (218231–247881) | 23.5 (19–28) | 236 / 550807 / 6696376 / 2088 | $4.7389 |\n| playwright-mcp | article | 5/5 | 1217 (1196–1217) | 11558 (11558–11558) | 4876 (4611–5517) | 3 (3–3) | 30 / 9033 / 171661 / 429 | $0.0602 |\n| playwright-mcp | spa | 5/5 | 506 (506–507) | 11559 (11559–11559) | 5434 (5238–5544) | 3 (3–3) | 30 / 3064 / 174256 / 335 | $0.0391 |\n| playwright-mcp | job-form | 5/5 | 8387 (8160–13265) | 11555 (11555–11555) | 22510 (19878–31734) | 8 (7–10) | 82 / 47011 / 597875 / 1420 | $0.3235 |\n| playwright-mcp | framed-form | 5/5 | 1702 (1623–1716) | 11557 (11557–11557) | 11473 (9945–11834) | 5 (4–5) | 48 / 8481 / 287202 / 1015 | $0.0880 |\n| playwright-mcp | multi-step | 5/5 | 2583 (2472–2625) | 11560 (11560–11560) | 13743 (13705–13843) | 6 (6–6) | 60 / 12877 / 367269 / 1113 | $0.1220 |\n| playwright-mcp | volume | 5/5 | 6847 (6369–21351) | 11738 (11738–11738) | 26492 (25550–31480) | 6 (6–7) | 64 / 57693 / 452421 / 1506 | $0.3577 |\n\nTotal over 60 kept runs: usage 856 / 988408 / 11718247 / 13534, cost $7.8695.\n\n## Failures\n\n- screenshots volume repeat 1: complete, incorrect\n- screenshots volume repeat 4: failed, incorrect, Claude Code exited 1\n- screenshots volume repeat 5: failed, incorrect, Claude Code exited 1\n\n## Dropped runs\n\nNone.\n"
+}
