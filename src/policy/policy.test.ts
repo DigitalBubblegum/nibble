@@ -682,3 +682,82 @@ test("the password field check ignores upper and lower case", async () => {
     assert.equal(verdict.effect, "deny", inputType);
   }
 });
+
+test("key presses on a password field are denied except Enter", async () => {
+  const policy = await policyFrom("password-press.json", { ...defaults, approval: "yolo" });
+  const denied = [
+    "a",
+    "KeyA",
+    "Z",
+    "7",
+    "Digit7",
+    "Control+V",
+    "Meta+V",
+    "Shift+A",
+    "Space",
+    " ",
+    "Backspace",
+    "Tab",
+  ];
+  for (const inputType of ["password", "PASSWORD"]) {
+    const field = element({ ref: "p1", key: key("textbox", "Secret"), inputType });
+    for (const pressed of denied) {
+      const verdict = await policy.checkAction({ kind: "press", ref: "p1", key: pressed }, page([field]));
+      assert.equal(verdict.class, "password", `${inputType} ${JSON.stringify(pressed)}`);
+      assert.equal(verdict.effect, "deny", `${inputType} ${JSON.stringify(pressed)}`);
+    }
+  }
+});
+
+test("Enter on a password field still submits as irreversible", async () => {
+  const policy = await policyFrom("password-enter.json", { ...defaults, approval: "yolo" });
+  for (const pressed of ["Enter", "NumpadEnter", "Shift+Enter", "\n", "\r"]) {
+    const verdict = await policy.checkAction(
+      { kind: "press", ref: "e2", key: pressed },
+      page([tableElements.password]),
+    );
+    assert.equal(verdict.class, "irreversible", JSON.stringify(pressed));
+    assert.equal(verdict.effect, "allow", JSON.stringify(pressed));
+  }
+  const dry = await policyFrom("password-enter-dry.json", { ...defaults, approval: "yolo", dryRun: true });
+  const dryVerdict = await dry.checkAction(
+    { kind: "press", ref: "e2", key: "Enter" },
+    page([tableElements.password]),
+  );
+  assert.equal(dryVerdict.effect, "deny");
+});
+
+test("password key presses are denied even when the resolved rules say allow", async () => {
+  const rules: Rules = {
+    allowDomains: "any",
+    denyDomains: [],
+    allowPrivateHosts: [],
+    actions: {
+      navigate: "allow",
+      input: "allow",
+      click: "allow",
+      upload: "allow",
+      irreversible: "allow",
+      password: "allow",
+    },
+    uploadRoots: [],
+    dryRun: false,
+  };
+  const policy = new PolicyEngine(rules);
+  const field = element({ ref: "p1", key: key("button", "Secret"), inputType: "password" });
+  for (const pressed of ["a", "Control+V", "Space"]) {
+    const verdict = await policy.checkAction({ kind: "press", ref: "p1", key: pressed }, page([field]));
+    assert.equal(verdict.class, "password", pressed);
+    assert.equal(verdict.effect, "deny", pressed);
+  }
+});
+
+test("key presses on other fields are unchanged", async () => {
+  const policy = await policyFrom("press-other.json", { ...defaults });
+  const field = element({ ref: "t1", key: key("textbox", "Name"), inputType: "text" });
+  for (const pressed of ["a", "Control+V", "Tab"]) {
+    const verdict = await policy.checkAction({ kind: "press", ref: "t1", key: pressed }, page([field]));
+    assert.equal(verdict.class, "input", pressed);
+    assert.equal(verdict.effect, "allow", pressed);
+  }
+});
