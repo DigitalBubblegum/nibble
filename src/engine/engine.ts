@@ -180,9 +180,13 @@ export class Engine implements AgentApi, OwnerApi {
       if (session.browser === undefined) {
         await this.#toBrowser(session);
         const state = this.#browser(session).state();
+        const page = this.#deps.render(state, { tier: "browser", budget: this.#budget });
+        if (await this.#detect(session)) {
+          return this.#result(session, `${page}\n\nNo actions ran. ${this.#blockedText(session)}`);
+        }
         return this.#result(
           session,
-          `${this.#deps.render(state, { tier: "browser", budget: this.#budget })}\n\nThis page was read without a browser, so it had no refs. It is now open in the browser. Use these refs and send the actions again. No actions ran.`,
+          `${page}\n\nThis page was read without a browser, so it had no refs. It is now open in the browser. Use these refs and send the actions again. No actions ran.`,
         );
       }
       const browser = session.browser;
@@ -238,8 +242,8 @@ export class Engine implements AgentApi, OwnerApi {
         } else if (input.success && session.takenOver) {
           text = "No recipe was saved, because the owner took over this session. Closed the session.";
         }
-        await this.#log(session, { event: "finish", ok: input.success });
       } finally {
+        await this.#log(session, { event: "finish", ok: input.success });
         await this.#close(session);
       }
       session.status = "finished";
@@ -380,7 +384,9 @@ export class Engine implements AgentApi, OwnerApi {
       this.#stopAlarm(session);
       session.visible = visible;
       session.takenOver = true;
-      session.notice = refill.ok ? REOPENED : `${this.#scrub(session, refill.reason)} ${REOPENED}`;
+      // A stopped refill already says the page was reopened; say it once.
+      const reason = refill.ok ? "" : this.#scrub(session, refill.reason);
+      session.notice = /reopened in a new window/.test(reason) ? reason : `${reason} ${REOPENED}`.trim();
       await this.#log(session, { event: "handoff", ok: true, detail: "taken over" });
     });
   }
@@ -449,7 +455,9 @@ export class Engine implements AgentApi, OwnerApi {
   async sweep(): Promise<void> {
     const now = this.#now();
     for (const session of [...this.#sessions.values()]) {
-      const limit = session.status === "blocked" ? this.#parkedMs : this.#idleMs;
+      // A session waiting for the owner, blocked or waiting for approval, is parked.
+      const parked = session.status === "blocked" || session.status === "needs-approval";
+      const limit = parked ? this.#parkedMs : this.#idleMs;
       if (now - session.lastUsed >= limit) {
         await this.#locked(session, () => this.#close(session));
       }

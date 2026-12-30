@@ -43,6 +43,31 @@ export function socketPath(dir: string): string {
   return join(dir, "daemon.sock");
 }
 
+const UNSAFE =
+  "Stop the process using it or remove it, then try again, or set NIBBLE_RUNTIME_DIR to a private directory.";
+
+/**
+ * Refuses a directory or socket that someone else could have put there: it must belong to this
+ * user, and the directory must be closed to everyone else. Used by the client before it connects.
+ */
+export async function assertPrivate(dir: string): Promise<void> {
+  const info = await lstat(dir);
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+  if (!info.isDirectory() || info.isSymbolicLink())
+    throw new Error(`${dir} is not a plain directory. ${UNSAFE}`);
+  if (uid !== undefined && info.uid !== uid) throw new Error(`${dir} belongs to another user. ${UNSAFE}`);
+  if ((info.mode & 0o077) !== 0) throw new Error(`${dir} can be reached by other users. ${UNSAFE}`);
+  let socket;
+  try {
+    socket = await lstat(socketPath(dir));
+  } catch {
+    return;
+  }
+  if (!socket.isSocket() || (uid !== undefined && socket.uid !== uid)) {
+    throw new Error(`${socketPath(dir)} was not made by this user. ${UNSAFE}`);
+  }
+}
+
 /** Makes the directory private to this user, or refuses one that another user could reach. */
 export async function privateDir(dir: string): Promise<void> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -54,6 +79,8 @@ export async function privateDir(dir: string): Promise<void> {
     throw new Error(`${dir} belongs to another user. Remove it or set NIBBLE_RUNTIME_DIR.`);
   }
   await chmod(dir, 0o700);
+  // A socket left by someone else while the directory was open is refused, not trusted.
+  await assertPrivate(dir);
 }
 
 /**
@@ -99,13 +126,18 @@ async function claim(path: string, lockPath: string, server: Server): Promise<nu
 
 async function removeStaleLock(lockPath: string): Promise<void> {
   let owner: number;
+  let age: number;
   try {
     owner = Number.parseInt(await readFile(lockPath, "utf8"), 10);
+    age = Date.now() - (await lstat(lockPath)).mtimeMs;
   } catch {
     return;
   }
-  // An empty lock is being written now; only a lock whose process has gone is stale.
-  if (!Number.isInteger(owner) || owner <= 0) return;
+  // An empty lock is usually being written now. One left empty for seconds lost its writer.
+  if (!Number.isInteger(owner) || owner <= 0) {
+    if (age > 3_000) await unlink(lockPath).catch(() => undefined);
+    return;
+  }
   try {
     process.kill(owner, 0);
   } catch (error) {

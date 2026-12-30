@@ -48,12 +48,17 @@ const WIZARD: FieldSpec[] = [
   { name: "next", role: "button", label: "Next" },
 ];
 const STEP_TWO: FieldSpec[] = [{ name: "city", role: "text", label: "City" }];
+const RELABEL: FieldSpec[] = [
+  { name: "rename", role: "button", label: "Rename", inputType: "button" },
+  { name: "name", role: "text", label: "Name" },
+];
 
 /** Pages by path: /form, /wizard, /step2, /blocked, /received. */
 function fieldsOf(path: string): FieldSpec[] {
   if (path === "/form") return FORM;
   if (path === "/wizard") return WIZARD;
   if (path === "/step2") return STEP_TWO;
+  if (path === "/relabel") return RELABEL;
   return [];
 }
 
@@ -73,6 +78,7 @@ class FakeSession implements BrowserSession {
   #url = "";
   #documentId = "";
   #values = new Map<string, string>();
+  #renamed = false;
   #state: PageState | undefined;
   closed = false;
 
@@ -129,6 +135,7 @@ class FakeSession implements BrowserSession {
       case "click":
         if (spec.name === "submit") this.#submit();
         if (spec.name === "next") this.#load(new URL("/step2", this.#url).href);
+        if (spec.name === "rename") this.#renamed = true;
         break;
       case "press":
         if (action.key === "Enter" && spec.role === "text") this.#submit();
@@ -162,6 +169,7 @@ class FakeSession implements BrowserSession {
     this.#web.documents += 1;
     this.#documentId = `doc${String(this.#web.documents)}`;
     this.#values = new Map();
+    this.#renamed = false;
   }
 
   #spec(ref: string): FieldSpec | undefined {
@@ -181,7 +189,8 @@ class FakeSession implements BrowserSession {
   #capture(): PageState {
     const path = new URL(this.#url).pathname;
     const elements: PageElement[] = fieldsOf(path).map((spec) => {
-      const key: ElementKey = { role: spec.role, label: spec.label, nth: 0, frames: [] };
+      const label = this.#renamed && spec.name === "name" ? "Full name" : spec.label;
+      const key: ElementKey = { role: spec.role, label, nth: 0, frames: [] };
       const value = this.#values.get(spec.name);
       return {
         ref: this.#refOf(spec),
@@ -255,7 +264,7 @@ class FakeHandoff implements Handoff {
 
 /** Reads /article without a browser; everything else needs the browser. */
 const fakeRead: Read = (url) => {
-  if (new URL(url).pathname === "/article") {
+  if (["/article", "/blocked"].includes(new URL(url).pathname)) {
     return Promise.resolve({ ok: true, tier: "http", url, title: "Article", content: "Some text." });
   }
   return Promise.resolve({ ok: false, reason: "Needs a browser." });
@@ -277,6 +286,9 @@ interface Setup {
 
 const site = "http://shop.test";
 const other = "http://other.test";
+/** Same host as `site`, but another site: a different port, and a different scheme. */
+const otherPort = "http://shop.test:8080";
+const otherScheme = "https://shop.test";
 
 async function setup(rules: Record<string, unknown> = {}, options: EngineOptions = {}): Promise<Setup> {
   const dir = await mkdtemp(join(tmpdir(), "nibble-engine-"));
@@ -503,6 +515,67 @@ test("an approved list asks again when a later target changed", async () => {
   }
 });
 
+test("an approved list asks again when a later target's key changed but it is still on the page", async () => {
+  const s = await setup({ approval: "everything" });
+  try {
+    const opened = await s.engine.open({ url: `${site}/relabel`, mode: "act" });
+    const { text, session: id } = await s.engine.decide({ session: opened.session, approve: true });
+    const held = await s.engine.act({
+      session: id,
+      actions: [
+        { kind: "click", ref: refOf(text, "Rename") },
+        { kind: "fill", ref: refOf(text, "Name"), value: "Ada" },
+      ],
+    });
+    assert.match(held.text, /click e1 "Rename", fill e2 "Name"/);
+    const result = await s.engine.decide({ session: id, approve: true });
+    assert.equal(result.status, "needs-approval");
+    assert.match(result.text, /Ran 1 of 2 actions\./);
+    assert.match(result.text, /The page changed, so the owner must approve again: fill e2 "Full name"/);
+    const page = s.web.sessions.at(-1);
+    assert.equal(page?.state().elements.find((item) => item.ref === "e2")?.value, undefined);
+  } finally {
+    await cleanup(s);
+  }
+});
+
+test("a session waiting for approval accepts no other actions until it is decided", async () => {
+  const s = await setup();
+  try {
+    const { id, text } = await openForm(s);
+    await s.engine.act({ session: id, actions: [submit(text)] });
+    await assert.rejects(
+      s.engine.act({ session: id, actions: fills(text) }),
+      /is waiting for the owner to approve: click e3 "Submit application"/,
+    );
+    assert.equal(
+      s.web.sessions
+        .at(-1)
+        ?.state()
+        .elements.find((item) => item.ref === "e1")?.value,
+      undefined,
+    );
+    await s.engine.decide({ session: id, approve: false });
+    const after = await s.engine.act({ session: id, actions: fills(text) });
+    assert.equal(after.status, "ready");
+  } finally {
+    await cleanup(s);
+  }
+});
+
+test("an act on a read page that turns out to be blocked parks the session", async () => {
+  const s = await setup();
+  try {
+    const read = await s.engine.open({ url: `${site}/blocked`, mode: "read" });
+    assert.equal(read.status, "ready");
+    const moved = await s.engine.act({ session: read.session, actions: [{ kind: "click", ref: "e1" }] });
+    assert.equal(moved.status, "blocked");
+    assert.match(moved.text, /No actions ran\. This session is parked/);
+  } finally {
+    await cleanup(s);
+  }
+});
+
 test("policy is checked against the latest page before each action, not once for the list", async () => {
   const s = await setup();
   try {
@@ -574,7 +647,23 @@ test("take-over gets only the steps from the blocked page's site", async () => {
     const opened = await s.engine.open({ url: `${other}/form`, mode: "act" });
     const id = opened.session;
     const otherFill = fills(opened.text, "Other site name", "other@example.test");
-    await s.engine.act({ session: id, actions: [...otherFill, { kind: "goto", url: `${site}/form` }] });
+    await s.engine.act({ session: id, actions: [...otherFill, { kind: "goto", url: `${otherPort}/form` }] });
+    const portPage = await s.engine.look({ session: id });
+    await s.engine.act({
+      session: id,
+      actions: [
+        ...fills(portPage.text, "Port name", "port@example.test"),
+        { kind: "goto", url: `${otherScheme}/form` },
+      ],
+    });
+    const schemePage = await s.engine.look({ session: id });
+    await s.engine.act({
+      session: id,
+      actions: [
+        ...fills(schemePage.text, "Scheme name", "scheme@example.test"),
+        { kind: "goto", url: `${site}/form` },
+      ],
+    });
     const here = await s.engine.look({ session: id });
     const blocked = await s.engine.act({
       session: id,
@@ -591,6 +680,7 @@ test("take-over gets only the steps from the blocked page's site", async () => {
     assert.ok(given);
     const passed = JSON.stringify(given);
     assert.doesNotMatch(passed, /Other site name|other@example\.test|other\.test/);
+    assert.doesNotMatch(passed, /Port name|port@example\.test|Scheme name|scheme@example\.test/);
     assert.deepEqual(
       given.map((step) => step.action.kind),
       ["fill", "goto"],
@@ -676,17 +766,22 @@ test("five sessions may be open at once, and the limit can be changed", async ()
   }
 });
 
-test("idle sessions close after 30 minutes; parked ones last 24 hours", async () => {
+test("idle sessions close after 30 minutes; parked ones, blocked or waiting for approval, last 24 hours", async () => {
   const s = await setup();
   try {
     const idle = await openForm(s);
     const parked = await s.engine.open({ url: `${site}/blocked`, mode: "act" });
+    const waiting = await openForm(s);
+    await s.engine.act({ session: waiting.id, actions: [submit(waiting.text)] });
     s.clock.now += 30 * 60_000;
     await s.engine.sweep();
     const left = await s.engine.sessions();
-    assert.deepEqual(left, [{ session: parked.session, status: "blocked" }]);
+    assert.deepEqual(left, [
+      { session: parked.session, status: "blocked" },
+      { session: waiting.id, status: "needs-approval" },
+    ]);
     await assert.rejects(s.engine.look({ session: idle.id }), /is not open/);
-    assert.equal(s.engine.openSessions, 1);
+    assert.equal(s.engine.openSessions, 2);
     s.clock.now += 24 * 60 * 60_000;
     await s.engine.sweep();
     assert.deepEqual(await s.engine.sessions(), []);

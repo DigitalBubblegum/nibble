@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createConnection, type Socket } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { extname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,7 @@ import {
   versionMismatch,
   type Namespace,
 } from "./protocol.ts";
-import { socketPath } from "./server.ts";
+import { assertPrivate, socketPath } from "./server.ts";
 
 export interface ConnectOptions {
   /** Directory of the daemon's socket. Defaults to `runtimeDir()`. */
@@ -27,12 +27,16 @@ export interface ConnectOptions {
   onStart?: (pid: number) => void;
 }
 
-/** `NIBBLE_RUNTIME_DIR`, or a per-user directory under the runtime or temporary directory. */
+/**
+ * `NIBBLE_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR/nibble`, else a directory in the user's home.
+ * Never a shared temporary directory, where another user could prepare the path first.
+ */
 export function runtimeDir(): string {
   const set = process.env["NIBBLE_RUNTIME_DIR"];
   if (set !== undefined && set !== "") return set;
-  const user = typeof process.getuid === "function" ? String(process.getuid()) : "user";
-  return join(process.env["XDG_RUNTIME_DIR"] ?? tmpdir(), `nibble-${user}`);
+  const runtime = process.env["XDG_RUNTIME_DIR"];
+  if (runtime !== undefined && runtime !== "") return join(runtime, "nibble");
+  return join(homedir(), ".local", "state", "nibble", "run");
 }
 
 const status = z.enum(["ready", "needs-approval", "blocked", "failed", "finished"]);
@@ -59,9 +63,10 @@ export class DaemonClient implements Client {
   readonly #options: ConnectOptions;
   readonly #pending = new Map<
     number,
-    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+    { resolve: (value: unknown) => void; reject: (error: Error) => void; socket: Socket }
   >();
   #socket: Promise<Socket> | undefined;
+  #current: Socket | undefined;
   #nextId = 1;
   #daemonPid = 0;
   #closed = false;
@@ -133,7 +138,7 @@ export class DaemonClient implements Client {
       return Promise.reject(new Error("This request is larger than 1 MB. Send fewer or smaller actions."));
     }
     return new Promise((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject });
+      this.#pending.set(id, { resolve, reject, socket });
       socket.write(line);
     });
   }
@@ -152,6 +157,7 @@ export class DaemonClient implements Client {
     let startedAt = 0;
     for (;;) {
       try {
+        await assertPrivateIfThere(this.#dir);
         const socket = await attach(path);
         this.#listen(socket);
         const greeting = hello.parse(
@@ -162,6 +168,7 @@ export class DaemonClient implements Client {
           throw new Error(versionMismatch(PROTOCOL_VERSION, greeting.version));
         }
         this.#daemonPid = greeting.pid;
+        this.#current = socket;
         return socket;
       } catch (error) {
         const reason = code(error);
@@ -203,22 +210,26 @@ export class DaemonClient implements Client {
       for (let end = buffered.indexOf("\n"); end !== -1; end = buffered.indexOf("\n")) {
         const line = buffered.slice(0, end);
         buffered = buffered.slice(end + 1);
-        this.#receive(line);
+        this.#receive(socket, line);
       }
       if (buffered.length > MAX_MESSAGE_BYTES) socket.destroy();
     });
     socket.on("error", () => undefined);
     socket.on("close", () => {
-      if (this.#socket !== undefined) this.#socket = undefined;
-      const lost = [...this.#pending.values()];
-      this.#pending.clear();
-      for (const waiter of lost) {
+      // Only this connection's calls are lost; a newer connection keeps its own.
+      if (this.#current === socket) {
+        this.#current = undefined;
+        this.#socket = undefined;
+      }
+      for (const [id, waiter] of this.#pending) {
+        if (waiter.socket !== socket) continue;
+        this.#pending.delete(id);
         waiter.reject(new LostError("Lost the connection to the Nibble daemon. Run the command again."));
       }
     });
   }
 
-  #receive(line: string): void {
+  #receive(socket: Socket, line: string): void {
     let parsed: z.infer<typeof response>;
     try {
       parsed = response.parse(JSON.parse(line));
@@ -228,8 +239,11 @@ export class DaemonClient implements Client {
     if (parsed.id === null) {
       // A refusal of the whole connection reaches every waiting call.
       const error = parsed.ok ? "" : parsed.error;
-      for (const waiter of this.#pending.values()) waiter.reject(new Error(error));
-      this.#pending.clear();
+      for (const [id, waiter] of this.#pending) {
+        if (waiter.socket !== socket) continue;
+        this.#pending.delete(id);
+        waiter.reject(new Error(error));
+      }
       return;
     }
     const waiter = this.#pending.get(parsed.id);
@@ -237,6 +251,16 @@ export class DaemonClient implements Client {
     this.#pending.delete(parsed.id);
     if (parsed.ok) waiter.resolve(parsed.result);
     else waiter.reject(new Error(parsed.error));
+  }
+}
+
+/** A missing directory is fine: the daemon creates it privately. Anything else must be private already. */
+async function assertPrivateIfThere(dir: string): Promise<void> {
+  try {
+    await assertPrivate(dir);
+  } catch (error) {
+    if (code(error) === "ENOENT") return;
+    throw error;
   }
 }
 
