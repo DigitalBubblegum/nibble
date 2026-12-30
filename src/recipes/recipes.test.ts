@@ -612,3 +612,65 @@ test("an error thrown by run during refill has the step values removed", async (
   assert.equal(result.step, 4);
   assert.ok(!result.reason.includes(MARK_UPLOAD));
 });
+
+test("save fails when an address or frame holds a value entered in the same run", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const fill: PerformedStep = {
+    action: { kind: "fill", ref: "e1", value: MARK_FILL },
+    target: key("textbox", "User name"),
+  };
+  const cases: { start: string; steps: PerformedStep[] }[] = [
+    {
+      start: START,
+      steps: [fill, { action: { kind: "goto", url: `https://jobs.example.test/u/${MARK_FILL}/profile` } }],
+    },
+    { start: `https://jobs.example.test/u/${MARK_FILL}`, steps: [fill] },
+    {
+      start: START,
+      steps: [
+        fill,
+        {
+          action: { kind: "click", ref: "e2" },
+          target: key("button", "Next", 0, undefined, [`https://jobs.example.test/frame/${MARK_FILL}`]),
+        },
+      ],
+    },
+  ];
+  for (const { start, steps } of cases) {
+    await assert.rejects(recipes.save("address", start, steps), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.ok(!error.message.includes(MARK_FILL));
+      return true;
+    });
+  }
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test("save fails when a click picks a date cell", async () => {
+  const { recipes } = await tempRecipes();
+  await assert.rejects(
+    recipes.save("date", START, [
+      { action: { kind: "click", ref: "e1" }, target: key("gridcell", "15 March", 0, "Start date") },
+    ]),
+  );
+});
+
+test("a refill error removes a value shown in the target's name, ignoring case", async () => {
+  const { recipes } = await tempRecipes();
+  const button = key("button", `Continue as ${MARK_FIRST}`);
+  const result = await recipes.refill(
+    [
+      { action: { kind: "fill", ref: "e1", value: MARK_FIRST }, target: key("textbox", "First name") },
+      { action: { kind: "click", ref: "e2" }, target: button },
+    ],
+    () => page(START, [element("r1", key("textbox", "First name")), element("r2", button)]),
+    (action) =>
+      action.kind === "click"
+        ? Promise.reject(new Error(`blocked ${MARK_FIRST.toUpperCase()}`))
+        : Promise.resolve(),
+  );
+  assert.ok(!result.ok);
+  assert.equal(result.step, 2);
+  assert.ok(!result.reason.toLowerCase().includes(MARK_FIRST.toLowerCase()));
+  assert.match(result.reason, /^Step 2 failed\. Target button "Continue as \[value\]"\. blocked \[value\]$/);
+});

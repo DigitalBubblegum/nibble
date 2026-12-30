@@ -13,6 +13,7 @@ const CHOICE_ROLES = new Set([
   "checkbox",
   "switch",
   "treeitem",
+  "gridcell",
 ]);
 /** Shorter values match too many labels by chance. */
 const MIN_VALUE_LENGTH = 3;
@@ -24,7 +25,7 @@ export class Recorder {
   record(name: string, startUrl: string, steps: PerformedStep[]): Recipe {
     this.names.assertRecipeName(name);
     const cleanedStart = this.urls.stripQuery(startUrl);
-    this.assertNoStoredValues(steps);
+    this.assertNoStoredValues(cleanedStart, steps);
     const kept = this.keepLastSets(steps);
     const params = Object.create(null) as Record<string, string>;
     const taken = new Set<string>();
@@ -44,8 +45,20 @@ export class Recorder {
   }
 
   /** Fails the save when a value would end up in a key or a target. Messages never include the value. */
-  private assertNoStoredValues(steps: PerformedStep[]): void {
+  private assertNoStoredValues(cleanedStart: string, steps: PerformedStep[]): void {
     const values = steps.flatMap((step) => this.valuesOf(step.action));
+    const holdsValue = (texts: string[]): boolean => {
+      const text = texts
+        .flatMap((item) => [item, this.decoded(item)])
+        .join("\n")
+        .toLowerCase();
+      return values.some((value) => text.includes(value));
+    };
+    if (holdsValue([cleanedStart])) {
+      throw new Error(
+        "Save failed: the start URL contains a value entered in this run, so the recipe would store it. Start from a page whose address holds no personal value.",
+      );
+    }
     steps.forEach((step, index) => {
       const number = String(index + 1);
       const action = step.action;
@@ -54,20 +67,35 @@ export class Recorder {
           `Save failed at step ${number}: only named keys such as Enter or Tab can be recorded. Type text with fill and record again.`,
         );
       }
+      if (action.kind === "goto") {
+        if (holdsValue([this.urls.stripQuery(action.url)])) {
+          throw new Error(
+            `Save failed at step ${number}: the address contains a value entered in this run, so the recipe would store it. Record again without that step.`,
+          );
+        }
+        return;
+      }
       const target = step.target;
-      if (target === undefined || action.kind === "goto") return;
+      if (target === undefined) return;
       if ((action.kind === "click" || action.kind === "press") && CHOICE_ROLES.has(target.role)) {
         throw new Error(
-          `Save failed at step ${number}: a ${target.role} was chosen by clicking, so the recipe would store the choice. Set the field with select or check and record again.`,
+          `Save failed at step ${number}: clicking this ${target.role} would store the choice in the recipe. Set the field with select or check and record again.`,
         );
       }
-      const text = [target.label, target.group ?? ""].join("\n").toLowerCase();
-      if (values.some((value) => text.includes(value))) {
+      if (holdsValue([target.label, target.group ?? "", ...target.frames])) {
         throw new Error(
           `Save failed at step ${number}: the target's name contains a value entered in this run, so the recipe would store it. Record again without that step.`,
         );
       }
     });
+  }
+
+  private decoded(text: string): string {
+    try {
+      return decodeURIComponent(text);
+    } catch {
+      return text;
+    }
   }
 
   private valuesOf(action: PerformedStep["action"]): string[] {

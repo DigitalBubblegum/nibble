@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import type {
   Action,
   ElementKey,
@@ -170,27 +171,50 @@ export class Replay {
   }
 
   private paramValues(params: Record<string, ParamValue>): string[] {
-    return Object.values(params).flatMap((value) => (typeof value === "boolean" ? [] : value));
+    const values = Object.values(params).flatMap((value) => (typeof value === "boolean" ? [] : value));
+    return values.flatMap((value) => [value, basename(value)]);
   }
 
   private stepValues(steps: PerformedStep[]): string[] {
     return steps.flatMap(({ action }) => {
       if (action.kind === "fill") return [action.value];
       if (action.kind === "select") return action.values;
-      if (action.kind === "upload") return [action.path];
+      if (action.kind === "upload") return [action.path, basename(action.path)];
       return [];
     });
   }
 
-  /** Removes every given value from an error message, longest first. */
+  /** Removes every given value from a message, ignoring case, longest first. */
   private scrub(message: string, values: string[]): string {
-    const sorted = values.filter((value) => value !== "").sort((left, right) => right.length - left.length);
-    return sorted.reduce((text, value) => text.split(value).join("[value]"), message);
+    const sorted = [...new Set(values.filter((value) => value !== ""))].sort(
+      (left, right) => right.length - left.length,
+    );
+    return sorted.reduce((text, value) => this.replaceIgnoringCase(text, value), message);
+  }
+
+  private replaceIgnoringCase(text: string, value: string): string {
+    const lower = text.toLowerCase();
+    const needle = value.toLowerCase();
+    if (lower.length !== text.length || needle.length !== value.length)
+      return text.split(value).join("[value]");
+    let result = "";
+    let from = 0;
+    let at = lower.indexOf(needle);
+    while (at !== -1) {
+      result += `${text.slice(from, at)}[value]`;
+      from = at + needle.length;
+      at = lower.indexOf(needle, from);
+    }
+    return result + text.slice(from);
   }
 
   private fail(step: number, error: unknown, target?: ElementKey, values: string[] = []): ReplayResult {
-    const detail = this.scrub(error instanceof Error ? error.message : "replay failed", values);
+    const detail = error instanceof Error ? error.message : "replay failed";
     const where = target === undefined ? "" : ` Target ${target.role} "${target.label}".`;
-    return { ok: false, step, reason: `Step ${String(step)} failed.${where} ${detail}` };
+    return {
+      ok: false,
+      step,
+      reason: `Step ${String(step)} failed.${this.scrub(`${where} ${detail}`, values)}`,
+    };
   }
 }
