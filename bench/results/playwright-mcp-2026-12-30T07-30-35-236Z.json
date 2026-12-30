@@ -1,0 +1,611 @@
+{
+  "model": "claude-sonnet-5-6",
+  "reportedModels": ["claude-sonnet-5-6"],
+  "date": "2026-12-30",
+  "toolVersions": {
+    "@playwright/mcp": "0.0.88",
+    "claude-code": "2.1.358"
+  },
+  "runs": [
+    {
+      "arm": "playwright-mcp",
+      "task": "article",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1213,
+      "fixedOverhead": 11558,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 4553,
+        "cacheRead": 31545,
+        "output": 90
+      },
+      "costUsd": 0.0227085,
+      "durationMs": 5517,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-article-1.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "article",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1217,
+      "fixedOverhead": 11558,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1120,
+        "cacheRead": 35029,
+        "output": 90
+      },
+      "costUsd": 0.0093249,
+      "durationMs": 4876,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-article-2.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "article",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1217,
+      "fixedOverhead": 11558,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1120,
+        "cacheRead": 35029,
+        "output": 90
+      },
+      "costUsd": 0.0093249,
+      "durationMs": 4640,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-article-3.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "article",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1217,
+      "fixedOverhead": 11558,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1120,
+        "cacheRead": 35029,
+        "output": 90
+      },
+      "costUsd": 0.0093249,
+      "durationMs": 4611,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-article-4.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "article",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1196,
+      "fixedOverhead": 11558,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1120,
+        "cacheRead": 35029,
+        "output": 69
+      },
+      "costUsd": 0.0095249,
+      "durationMs": 5089,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-article-5.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "spa",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 506,
+      "fixedOverhead": 11559,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 1344,
+        "cacheRead": 34120,
+        "output": 61
+      },
+      "costUsd": 0.01063,
+      "durationMs": 5374,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-spa-1.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "spa",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 507,
+      "fixedOverhead": 11559,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 430,
+        "cacheRead": 35034,
+        "output": 69
+      },
+      "costUsd": 0.0070654,
+      "durationMs": 5544,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-spa-2.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "spa",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 506,
+      "fixedOverhead": 11559,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 430,
+        "cacheRead": 35034,
+        "output": 68
+      },
+      "costUsd": 0.006865400000000001,
+      "durationMs": 5238,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-spa-3.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "spa",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 506,
+      "fixedOverhead": 11559,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 430,
+        "cacheRead": 35034,
+        "output": 68
+      },
+      "costUsd": 0.0071454000000000005,
+      "durationMs": 5434,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-spa-4.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "spa",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 507,
+      "fixedOverhead": 11559,
+      "usage": {
+        "input": 6,
+        "cacheWrite": 430,
+        "cacheRead": 35034,
+        "output": 69
+      },
+      "costUsd": 0.007375400000000001,
+      "durationMs": 5510,
+      "turns": 3,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-spa-5.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "job-form",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 8160,
+      "fixedOverhead": 11555,
+      "usage": {
+        "input": 16,
+        "cacheWrite": 8993,
+        "cacheRead": 114575,
+        "output": 155
+      },
+      "costUsd": 0.0605015,
+      "durationMs": 22510,
+      "turns": 8,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-job-form-1.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "job-form",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 8214,
+      "fixedOverhead": 11555,
+      "usage": {
+        "input": 14,
+        "cacheWrite": 7936,
+        "cacheRead": 96605,
+        "output": 353
+      },
+      "costUsd": 0.0540925,
+      "durationMs": 19878,
+      "turns": 7,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-job-form-2.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "job-form",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 8387,
+      "fixedOverhead": 11555,
+      "usage": {
+        "input": 16,
+        "cacheWrite": 8102,
+        "cacheRead": 113014,
+        "output": 404
+      },
+      "costUsd": 0.059081400000000006,
+      "durationMs": 22571,
+      "turns": 8,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-job-form-3.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "job-form",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 9068,
+      "fixedOverhead": 11555,
+      "usage": {
+        "input": 16,
+        "cacheWrite": 8990,
+        "cacheRead": 115454,
+        "output": 171
+      },
+      "costUsd": 0.0605774,
+      "durationMs": 22337,
+      "turns": 8,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-job-form-4.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "job-form",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 13265,
+      "fixedOverhead": 11555,
+      "usage": {
+        "input": 20,
+        "cacheWrite": 12990,
+        "cacheRead": 158227,
+        "output": 337
+      },
+      "costUsd": 0.0892027,
+      "durationMs": 31734,
+      "turns": 10,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-job-form-5.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "framed-form",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1700,
+      "fixedOverhead": 11557,
+      "usage": {
+        "input": 10,
+        "cacheWrite": 2413,
+        "cacheRead": 59266,
+        "output": 227
+      },
+      "costUsd": 0.0205186,
+      "durationMs": 11303,
+      "turns": 5,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-framed-form-1.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "framed-form",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1623,
+      "fixedOverhead": 11557,
+      "usage": {
+        "input": 10,
+        "cacheWrite": 1544,
+        "cacheRead": 60233,
+        "output": 133
+      },
+      "costUsd": 0.0176093,
+      "durationMs": 11501,
+      "turns": 5,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-framed-form-2.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "framed-form",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1702,
+      "fixedOverhead": 11557,
+      "usage": {
+        "input": 10,
+        "cacheWrite": 1507,
+        "cacheRead": 60196,
+        "output": 222
+      },
+      "costUsd": 0.016987600000000002,
+      "durationMs": 11834,
+      "turns": 5,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-framed-form-3.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "framed-form",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1716,
+      "fixedOverhead": 11557,
+      "usage": {
+        "input": 8,
+        "cacheWrite": 1507,
+        "cacheRead": 47308,
+        "output": 203
+      },
+      "costUsd": 0.0157848,
+      "durationMs": 9945,
+      "turns": 4,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-framed-form-4.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "framed-form",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 1714,
+      "fixedOverhead": 11557,
+      "usage": {
+        "input": 10,
+        "cacheWrite": 1510,
+        "cacheRead": 60199,
+        "output": 230
+      },
+      "costUsd": 0.0171199,
+      "durationMs": 11473,
+      "turns": 5,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-framed-form-5.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "multi-step",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 2583,
+      "fixedOverhead": 11560,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 3305,
+        "cacheRead": 72705,
+        "output": 260
+      },
+      "costUsd": 0.0271745,
+      "durationMs": 13733,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-multi-step-1.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "multi-step",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 2472,
+      "fixedOverhead": 11560,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 2393,
+        "cacheRead": 73641,
+        "output": 144
+      },
+      "costUsd": 0.0234501,
+      "durationMs": 13743,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-multi-step-2.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "multi-step",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 2472,
+      "fixedOverhead": 11560,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 2393,
+        "cacheRead": 73641,
+        "output": 144
+      },
+      "costUsd": 0.0237001,
+      "durationMs": 13705,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-multi-step-3.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "multi-step",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 2596,
+      "fixedOverhead": 11560,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 2393,
+        "cacheRead": 73641,
+        "output": 268
+      },
+      "costUsd": 0.0237001,
+      "durationMs": 13843,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-multi-step-4.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "multi-step",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 2625,
+      "fixedOverhead": 11560,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 2393,
+        "cacheRead": 73641,
+        "output": 297
+      },
+      "costUsd": 0.0239901,
+      "durationMs": 13840,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-multi-step-5.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "volume",
+      "repeat": 1,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 16632,
+      "fixedOverhead": 11738,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 17422,
+        "cacheRead": 87623,
+        "output": 308
+      },
+      "costUsd": 0.09430430000000001,
+      "durationMs": 31480,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-volume-1.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "volume",
+      "repeat": 2,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 6369,
+      "fixedOverhead": 11738,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 6058,
+        "cacheRead": 79466,
+        "output": 310
+      },
+      "costUsd": 0.0474426,
+      "durationMs": 25550,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-volume-2.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "volume",
+      "repeat": 3,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 21351,
+      "fixedOverhead": 11738,
+      "usage": {
+        "input": 12,
+        "cacheWrite": 21060,
+        "cacheRead": 93433,
+        "output": 281
+      },
+      "costUsd": 0.1090973,
+      "durationMs": 25877,
+      "turns": 6,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-volume-3.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "volume",
+      "repeat": 4,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 6847,
+      "fixedOverhead": 11738,
+      "usage": {
+        "input": 14,
+        "cacheWrite": 6571,
+        "cacheRead": 95735,
+        "output": 307
+      },
+      "costUsd": 0.0539455,
+      "durationMs": 27347,
+      "turns": 7,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-volume-4.jsonl"
+    },
+    {
+      "arm": "playwright-mcp",
+      "task": "volume",
+      "repeat": 5,
+      "status": "complete",
+      "correct": true,
+      "contextTokens": 6845,
+      "fixedOverhead": 11738,
+      "usage": {
+        "input": 14,
+        "cacheWrite": 6582,
+        "cacheRead": 96164,
+        "output": 300
+      },
+      "costUsd": 0.0528924,
+      "durationMs": 26492,
+      "turns": 7,
+      "dropped": false,
+      "rawFile": "playwright-mcp-2026-12-30T07-30-35-236Z.raw/playwright-mcp-volume-5.jsonl"
+    }
+  ]
+}
