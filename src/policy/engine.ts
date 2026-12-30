@@ -58,7 +58,11 @@ export class PolicyEngine implements Policy {
     }
 
     if (classified === "password") {
-      return this.verdict("deny", "password", "Password fills are always denied.");
+      const reason =
+        action.kind === "press"
+          ? "Key presses on password fields are always denied, except Enter."
+          : "Password fills are always denied.";
+      return this.verdict("deny", "password", reason);
     }
 
     if (classified === "irreversible" && this.rules.dryRun) {

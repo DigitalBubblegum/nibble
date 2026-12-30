@@ -207,7 +207,7 @@ export class Classifier {
       case "fill": {
         const target = this.element(state, action.ref);
         if (target === undefined) return "missing";
-        return target.inputType?.toLowerCase() === "password" ? "password" : "input";
+        return this.isPassword(target) ? "password" : "input";
       }
       case "select":
       case "check":
@@ -238,6 +238,7 @@ export class Classifier {
   pressClass(target: PageElement, key: string): ActionClass | "unknown" {
     const pressed = this.normalizeKey(key);
     if (pressed === undefined) return "unknown";
+    if (this.isPassword(target)) return pressed === "enter" ? "irreversible" : "password";
     if (this.isButton(target) && (pressed === "enter" || pressed === "space")) {
       return this.clickClass(target);
     }
@@ -274,6 +275,10 @@ export class Classifier {
     }
     tokens.push(building);
     return tokens;
+  }
+
+  isPassword(target: PageElement): boolean {
+    return target.inputType?.toLowerCase() === "password";
   }
 
   isButton(target: PageElement): boolean {
