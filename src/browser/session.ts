@@ -288,9 +288,11 @@ export class Session implements BrowserSession {
       }
       case "combobox":
       case "listbox": {
-        const found = await this.#openOptions(handle, filter, false);
+        // Reading options never types and never presses keys: that is what select is for.
+        const control = await this.#customControl(ref, handle, element);
+        const found = await this.#showOptions(handle, control.listbox);
         await Promise.all(found.elements.map((option) => option.dispose()));
-        await this.#closeOptions(handle, found);
+        if (!control.listbox) await handle.evaluate(dom.blur).catch(() => undefined);
         await this.#settle();
         await this.#capture();
         return found.texts.filter(matches);
@@ -385,7 +387,7 @@ export class Session implements BrowserSession {
         return this.#selectRadio(ref, handle, values);
       case "combobox":
       case "listbox":
-        return this.#selectCustom(ref, handle, values);
+        return this.#selectCustom(ref, handle, element, values);
       default:
         throw new BrowserError(
           `select works on selects, radio groups and comboboxes. ${ref} is a ${element.key.role}: use fill, check or click for it.`,
@@ -440,64 +442,105 @@ export class Session implements BrowserSession {
     };
   }
 
-  async #selectCustom(ref: Ref, handle: ElementHandle, values: string[]): Promise<Verify> {
+  async #selectCustom(
+    ref: Ref,
+    handle: ElementHandle,
+    element: PageElement,
+    values: string[],
+  ): Promise<Verify> {
     const [value] = values;
     if (value === undefined || values.length !== 1)
       throw new BrowserError(`${ref} takes exactly one option. Pass one value.`);
-    const found = await this.#openOptions(handle, value, true);
-    const choice = choose(found.texts, value);
-    const option = choice.ok ? found.elements[choice.index] : undefined;
-    await Promise.all(found.elements.filter((item) => item !== option).map((item) => item.dispose()));
+    const control = await this.#customControl(ref, handle, element);
+    let opened: Opened = {
+      ...(await this.#showOptions(handle, control.listbox)),
+      typed: false,
+      previous: undefined,
+    };
+    if (control.typeable) {
+      await Promise.all(opened.elements.map((option) => option.dispose()));
+      opened = await this.#typeFilter(handle, value);
+    }
+    const choice = choose(opened.texts, value);
+    const option = choice.ok ? opened.elements[choice.index] : undefined;
+    await Promise.all(opened.elements.filter((item) => item !== option).map((item) => item.dispose()));
     if (!choice.ok || option === undefined) {
-      await this.#closeOptions(handle, found);
+      await this.#closeOptions(handle, opened, control.listbox);
       throw noMatch(ref, choice.ok ? [] : choice.candidates);
     }
-    const label = found.texts[choice.index] ?? "";
+    const label = opened.texts[choice.index] ?? "";
     try {
       await option.click({ timeout: ACTION_MS });
     } catch {
-      await this.#closeOptions(handle, found);
+      await this.#closeOptions(handle, opened, control.listbox);
       throw new BrowserError(
         `Could not choose that option in ${ref}. Look again and choose one of its current options.`,
       );
     }
-    const input = await handle.evaluate(dom.typeable);
+    if (control.listbox) {
+      return async () => {
+        const selected = await option.getAttribute("aria-selected").catch(() => null);
+        return selected === "true"
+          ? undefined
+          : `The page did not keep the option chosen in ${ref}. Look again.`;
+      };
+    }
     return async () => {
       const current: unknown = await handle.evaluate(dom.fieldValue).catch(() => undefined);
       if (typeof current !== "string") return `${ref} left the page after choosing. Look again.`;
       const shown = collapse(current);
-      if (shown === label || (!input && shown.includes(label))) return undefined;
+      if (shown === label || (!control.typeable && shown.includes(label))) return undefined;
       return `The page changed the option chosen in ${ref}. Look again.`;
     };
   }
 
+  /** Refuses password fields, and says whether the control is a listbox or takes text. */
+  async #customControl(
+    ref: Ref,
+    handle: ElementHandle,
+    element: PageElement,
+  ): Promise<{ listbox: boolean; typeable: boolean }> {
+    const info = await handle.evaluate(dom.describeControl);
+    if (element.inputType === "password" || info.type === "password") {
+      throw new BrowserError(
+        `${ref} is a password field. Nibble never opens, reads or types into password fields; leave it to the owner.`,
+      );
+    }
+    const listbox = element.key.role === "listbox" || info.role === "listbox";
+    const typeable = !listbox && (await handle.evaluate(dom.typeable));
+    return { listbox, typeable };
+  }
+
   /**
-   * Opens a custom combobox and reads its visible options. Types the filter when `type` is set,
-   * or when nothing shows without it, remembering the text so it can be put back.
+   * Shows a custom control's visible options without typing. A combobox is clicked to open it.
+   * A listbox is never clicked, because a click inside it chooses whatever option is under the pointer.
    */
-  async #openOptions(handle: ElementHandle, filter: string | undefined, type: boolean): Promise<Opened> {
-    const typeable = await handle.evaluate(dom.typeable);
-    const before: unknown = typeable ? await handle.evaluate(dom.fieldValue) : undefined;
-    const previous = typeof before === "string" ? before : undefined;
-    await this.#attempt(
-      () => handle.click({ timeout: ACTION_MS }),
-      "Could not open the options. Look again.",
-    );
-    await this.#settle();
-    await this.#guard();
-    let found = await this.#readOptions(handle);
-    if (filter !== undefined && typeable && (type || found.elements.length === 0)) {
-      await Promise.all(found.elements.map((option) => option.dispose()));
+  async #showOptions(
+    handle: ElementHandle,
+    listbox: boolean,
+  ): Promise<{ elements: ElementHandle[]; texts: string[] }> {
+    if (!listbox) {
       await this.#attempt(
-        () => handle.fill(filter, { timeout: ACTION_MS }),
-        "Could not type into the field to filter its options. Look again.",
+        () => handle.click({ timeout: ACTION_MS }),
+        "Could not open the options. Look again.",
       );
       await this.#settle();
       await this.#guard();
-      found = await this.#readOptions(handle);
-      return { ...found, typed: true, previous };
     }
-    return { ...found, typed: false, previous };
+    return this.#readOptions(handle);
+  }
+
+  /** For select only, which policy has already checked: types the wanted text to filter the list. */
+  async #typeFilter(handle: ElementHandle, value: string): Promise<Opened> {
+    const before: unknown = await handle.evaluate(dom.fieldValue);
+    const previous = typeof before === "string" ? before : undefined;
+    await this.#attempt(
+      () => handle.fill(value, { timeout: ACTION_MS }),
+      "Could not type into the field to filter its options. Look again.",
+    );
+    await this.#settle();
+    await this.#guard();
+    return { ...(await this.#readOptions(handle)), typed: true, previous };
   }
 
   async #readOptions(handle: ElementHandle): Promise<{ elements: ElementHandle[]; texts: string[] }> {
@@ -505,8 +548,9 @@ export class Session implements BrowserSession {
     return { elements, texts: await this.#texts(elements) };
   }
 
-  /** Closes the list and puts back any text typed to filter it. */
-  async #closeOptions(handle: ElementHandle, opened: Opened): Promise<void> {
+  /** Closes a combobox's list and puts back any text typed to filter it. A listbox is left alone. */
+  async #closeOptions(handle: ElementHandle, opened: Opened, listbox: boolean): Promise<void> {
+    if (listbox) return;
     if (opened.typed && opened.previous !== undefined) {
       await handle.fill(opened.previous, { timeout: ACTION_MS }).catch(() => undefined);
     }

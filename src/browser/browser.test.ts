@@ -233,6 +233,78 @@ test("an ambiguous option fails, lists candidates, and changes nothing", async (
   });
 });
 
+test("reading options never types, and password fields are never opened or typed into", async () => {
+  await withSession(server.url("job-form"), async (session) => {
+    await session.page.evaluate(() => {
+      const counts = { country: 0, secret: 0 };
+      Object.defineProperty(window, "inputEvents", { value: counts });
+      document.querySelector("#country")?.addEventListener("input", () => {
+        counts.country += 1;
+      });
+      const secret = document.createElement("input");
+      secret.type = "password";
+      secret.setAttribute("role", "combobox");
+      secret.setAttribute("aria-label", "Secret code");
+      secret.addEventListener("input", () => {
+        counts.secret += 1;
+      });
+      document.querySelector("form")?.prepend(secret);
+    });
+    const typed = (): Promise<unknown> =>
+      session.page.evaluate(() => (window as unknown as { inputEvents: unknown }).inputEvents);
+
+    let state = await session.refresh();
+    assert.deepEqual(await session.options(ref(state, "Country"), "zzz"), []);
+    state = session.state();
+    assert.equal(find(state, "Country").value ?? "", "");
+
+    const secret = ref(state, "Secret code");
+    await assert.rejects(session.options(secret), /password field/);
+    await assert.rejects(session.options(secret, "abc"), /password field/);
+    await assert.rejects(session.perform({ kind: "select", ref: secret, values: ["abc"] }), /password field/);
+    assert.deepEqual(await typed(), { country: 0, secret: 0 });
+  });
+});
+
+test("a listbox is never clicked open, so no option is chosen by accident", async () => {
+  await withSession(server.url("simple-form"), async (session) => {
+    await session.page.evaluate(() => {
+      const list = document.createElement("div");
+      list.setAttribute("role", "listbox");
+      list.setAttribute("aria-label", "Colours");
+      list.setAttribute("aria-multiselectable", "true");
+      list.tabIndex = 0;
+      for (const name of ["Red", "Green", "Blue"]) {
+        const option = document.createElement("div");
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", "false");
+        option.textContent = name;
+        option.addEventListener("click", () => {
+          const on = option.getAttribute("aria-selected") === "true";
+          option.setAttribute("aria-selected", on ? "false" : "true");
+        });
+        list.append(option);
+      }
+      document.body.prepend(list);
+    });
+    const selected = (): Promise<string[]> =>
+      session.page.evaluate(() =>
+        [...document.querySelectorAll('[role="option"][aria-selected="true"]')].map(
+          (option) => option.textContent,
+        ),
+      );
+
+    let state = await session.refresh();
+    const colours = ref(state, "Colours", "listbox");
+    assert.deepEqual(await session.options(colours), ["Red", "Green", "Blue"]);
+    assert.deepEqual(await selected(), []);
+
+    state = await session.perform({ kind: "select", ref: colours, values: ["Blue"] });
+    assert.deepEqual(await selected(), ["Blue"]);
+    assert.ok(state.elements.some((item) => item.ref === colours));
+  });
+});
+
 test("an unknown or removed ref fails and asks the agent to look again", async () => {
   await withSession(server.url("job-form"), async (session) => {
     await assert.rejects(session.perform({ kind: "click", ref: "e999" }), /look again/i);
