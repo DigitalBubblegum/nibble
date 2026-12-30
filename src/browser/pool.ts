@@ -19,7 +19,15 @@ export class Pool implements BrowserPool {
   }
 
   static async start(egress: Egress, checkUrl: Policy["checkUrl"]): Promise<Pool> {
-    const headless = await chromium.launch(launchOptions(egress.proxyUrl, false));
+    let headless: Browser;
+    try {
+      headless = await chromium.launch(launchOptions(egress.proxyUrl, false));
+    } catch (error) {
+      throw translate(
+        error,
+        "Could not start Chromium. Run `npx playwright install chromium` and try again.",
+      );
+    }
     return new Pool(egress.proxyUrl, checkUrl, headless);
   }
 

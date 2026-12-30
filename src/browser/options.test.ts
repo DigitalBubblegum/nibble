@@ -17,6 +17,11 @@ test("choose: case differences are not exact matches", () => {
   assert.deepEqual(result, { ok: false, candidates: ["Canada"] });
 });
 
+test("choose: options that repeat the typed value are never listed", () => {
+  assert.deepEqual(choose(['Add "Acme Labs"', "Acme Corp"], "Acme Labs"), { ok: false, candidates: [] });
+  assert.deepEqual(choose(["Acme Corp", 'Create "Acme"'], "Acme"), { ok: false, candidates: ["Acme Corp"] });
+});
+
 test("choose: duplicate exact matches are ambiguous and listed", () => {
   const result = choose(["Paris", "Paris", "Lyon"], "Paris");
   assert.deepEqual(result, { ok: false, candidates: ["Paris", "Paris"] });

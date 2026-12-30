@@ -19,7 +19,16 @@ export function choose(options: readonly string[], wanted: string): Choice {
   if (exact.length === 1 && only !== undefined) return { ok: true, index: only };
   if (exact.length > 1)
     return { ok: false, candidates: exact.map((index) => collapse(options[index] ?? "")) };
-  return { ok: false, candidates: closest(options, wanted) };
+  return { ok: false, candidates: closest(options, wanted).filter((option) => !echoes(option, target)) };
+}
+
+/** Options such as `Add "x"` repeat what was typed, and an error must never repeat a typed value. */
+function echoes(option: string, target: string): boolean {
+  return (
+    target.length > 0 &&
+    /^(add|create|new|use)\b/i.test(option) &&
+    option.toLowerCase().includes(target.toLowerCase())
+  );
 }
 
 /** Options most like `wanted`: same start first, then containing it, then contained in it. */

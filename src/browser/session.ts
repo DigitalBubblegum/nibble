@@ -346,7 +346,9 @@ export class Session implements BrowserSession {
     const role = element.key.role;
     if (role === "radio") throw new BrowserError(`Use select to choose an option of ${ref}.`);
     if (role !== "checkbox" && role !== "switch")
-      throw new BrowserError(`check works on checkboxes. ${ref} is a ${role}.`);
+      throw new BrowserError(
+        `check works on checkboxes. ${ref} is a ${role}: use fill, select or click for it.`,
+      );
     await this.#toggle(ref, handle, checked);
     const state = checked ? "checked" : "unchecked";
     return async () => {
@@ -358,7 +360,9 @@ export class Session implements BrowserSession {
   async #upload(ref: Ref, path: string): Promise<Verify> {
     const { handle, element } = await this.#target(ref);
     if (element.key.role !== "file")
-      throw new BrowserError(`upload works on file inputs. ${ref} is not one.`);
+      throw new BrowserError(
+        `upload works on file inputs. ${ref} is not one: look for the page's file field.`,
+      );
     await this.#attempt(
       () => handle.setInputFiles(path, { timeout: ACTION_MS }),
       `Could not upload to ${ref}. Check that the file exists and can be read.`,
@@ -384,7 +388,7 @@ export class Session implements BrowserSession {
         return this.#selectCustom(ref, handle, values);
       default:
         throw new BrowserError(
-          `select works on selects, radio groups and comboboxes. ${ref} is a ${element.key.role}.`,
+          `select works on selects, radio groups and comboboxes. ${ref} is a ${element.key.role}: use fill, check or click for it.`,
         );
     }
   }
@@ -449,10 +453,14 @@ export class Session implements BrowserSession {
       throw noMatch(ref, choice.ok ? [] : choice.candidates);
     }
     const label = found.texts[choice.index] ?? "";
-    await this.#attempt(
-      () => option.click({ timeout: ACTION_MS }),
-      `Could not choose that option in ${ref}. Look again and choose one of its current options.`,
-    );
+    try {
+      await option.click({ timeout: ACTION_MS });
+    } catch {
+      await this.#closeOptions(handle, found);
+      throw new BrowserError(
+        `Could not choose that option in ${ref}. Look again and choose one of its current options.`,
+      );
+    }
     const input = await handle.evaluate(dom.typeable);
     return async () => {
       const current: unknown = await handle.evaluate(dom.fieldValue).catch(() => undefined);
@@ -538,7 +546,9 @@ export class Session implements BrowserSession {
     page.setDefaultTimeout(ACTION_MS);
     page.on("dialog", (dialog) => {
       this.#dialogs.push(collapse(dialog.message()).slice(0, DIALOG_LIMIT));
-      dialog.dismiss().catch(() => undefined);
+      // Dismissing "leave this page?" would cancel the navigation, including leaving a disallowed page.
+      const answer = dialog.type() === "beforeunload" ? dialog.accept() : dialog.dismiss();
+      answer.catch(() => undefined);
     });
     page.on("framenavigated", (frame) => {
       const url = frame.url();
@@ -636,13 +646,19 @@ export class Session implements BrowserSession {
   }
 
   async #mutatedAt(now: number): Promise<number> {
+    const values = await Promise.all(
+      this.#current()
+        .frames()
+        .map((frame) =>
+          withTimeout(
+            frame.evaluate(dom.mutatedAt).catch(() => now),
+            EVALUATE_MS,
+            now,
+          ),
+        ),
+    );
     let latest = 0;
-    for (const frame of this.#current().frames()) {
-      const value = await withTimeout(
-        frame.evaluate(dom.mutatedAt).catch(() => now),
-        EVALUATE_MS,
-        now,
-      );
+    for (const value of values) {
       if (typeof value === "number" && Number.isFinite(value))
         latest = Math.max(latest, Math.min(value, now));
     }
@@ -690,6 +706,9 @@ export class Session implements BrowserSession {
         await this.#settle();
       }
     }
+    // Dialogs are collected before the second check, so one opened by a disallowed document is dropped with it.
+    const secrets = await this.#passwordValues();
+    const dialogs = this.#dialogs.splice(0).map((text) => `Dialog: ${mask(text, secrets)}`);
     try {
       await this.#guard();
     } catch (error) {
@@ -699,8 +718,6 @@ export class Session implements BrowserSession {
       throw error;
     }
     await this.#replaceHandles(captured.handles);
-    const secrets = await this.#passwordValues();
-    const dialogs = this.#dialogs.splice(0).map((text) => `Dialog: ${mask(text, secrets)}`);
     this.#state = { ...captured.state, messages: [...captured.state.messages, ...dialogs] };
     return this.#state;
   }
@@ -713,16 +730,18 @@ export class Session implements BrowserSession {
 
   /** Current password values, so dialog text never repeats one. */
   async #passwordValues(): Promise<string[]> {
-    const values: string[] = [];
-    for (const frame of this.#current().frames()) {
-      const found = await withTimeout(
-        frame.evaluate(dom.passwordValues).catch(() => [] as unknown),
-        EVALUATE_MS,
-        [] as unknown,
-      );
-      values.push(...stringList(found));
-    }
-    return values;
+    const found = await Promise.all(
+      this.#current()
+        .frames()
+        .map((frame) =>
+          withTimeout(
+            frame.evaluate(dom.passwordValues).catch(() => [] as unknown),
+            EVALUATE_MS,
+            [] as unknown,
+          ),
+        ),
+    );
+    return found.flatMap(stringList);
   }
 
   async #target(ref: Ref): Promise<{ handle: ElementHandle; element: PageElement }> {
