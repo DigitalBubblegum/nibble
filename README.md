@@ -1,7 +1,7 @@
 <a href="https://digitalbubblegum.github.io/nibble/">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="site/logo-dark.svg" />
-    <img src="site/logo.svg" alt="Nibble logo: a page with a mouse-shaped bite taken out of it" width="96" height="96" />
+    <img src="site/logo.svg" alt="Nibble logo: a mouse nibbling a page" width="96" height="96" />
   </picture>
 </a>
 
