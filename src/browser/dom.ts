@@ -1,0 +1,158 @@
+/**
+ * Functions that run inside the page. Each one must be self-contained:
+ * Playwright sends only its source, not anything it closes over.
+ * Their results come from the page, so callers validate them.
+ */
+
+/** Marks the time of the latest DOM change, for settling. */
+export function watchMutations(): void {
+  const key = "__nibbleMutatedAt";
+  const mark = (): void => {
+    Object.defineProperty(globalThis, key, { value: Date.now(), configurable: true, writable: true });
+  };
+  mark();
+  new MutationObserver(mark).observe(document, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    characterData: true,
+  });
+}
+
+export function mutatedAt(): unknown {
+  return (globalThis as Record<string, unknown>)["__nibbleMutatedAt"];
+}
+
+export function isConnected(el: Element): boolean {
+  return el.isConnected;
+}
+
+export function describeControl(el: Element): { tag: string; type: string; role: string } {
+  const input = el instanceof HTMLInputElement ? el : null;
+  return {
+    tag: el.tagName.toLowerCase(),
+    type: input ? input.type : "",
+    role: el.getAttribute("role") ?? "",
+  };
+}
+
+/** Text of a choice: its aria-label, its labels, or its own text. */
+export function choiceText(el: Element): string {
+  const collapse = (value: string): string => value.replace(/\s+/g, " ").trim();
+  const aria = collapse(el.getAttribute("aria-label") ?? "");
+  if (aria) return aria;
+  const labels = el instanceof HTMLInputElement && el.labels ? [...el.labels] : [];
+  const labelled = collapse(labels.map((label) => label.textContent).join(" "));
+  if (labelled) return labelled;
+  if (el instanceof HTMLInputElement) return collapse(el.value);
+  return collapse(el.textContent);
+}
+
+/** Every radio in the same group as `el`, in document order. */
+export function radioGroup(el: Element): Element[] {
+  const input = el instanceof HTMLInputElement ? el : null;
+  const root = el.getRootNode();
+  const scope: ParentNode = root instanceof Document || root instanceof ShadowRoot ? root : document;
+  if (input?.name) {
+    const named = [...scope.querySelectorAll('input[type="radio"]')].filter(
+      (item) => item instanceof HTMLInputElement && item.name === input.name && item.form === input.form,
+    );
+    if (named.length > 0) return named;
+  }
+  const container = el.closest('fieldset, [role="radiogroup"]');
+  if (container) return [...container.querySelectorAll('input[type="radio"], [role="radio"]')];
+  return [el];
+}
+
+/** Native select options, without empty placeholders. */
+export function selectOptions(el: Element): { index: number; label: string }[] {
+  if (!(el instanceof HTMLSelectElement)) return [];
+  return [...el.options]
+    .map((option, index) => ({ index, value: option.value, label: option.label || option.value }))
+    .filter((option) => option.value !== "")
+    .map((option) => ({ index: option.index, label: option.label.replace(/\s+/g, " ").trim() }));
+}
+
+export function selectedLabels(el: Element): string[] {
+  if (!(el instanceof HTMLSelectElement)) return [];
+  return [...el.selectedOptions].map((option) => (option.label || option.value).replace(/\s+/g, " ").trim());
+}
+
+/** Visible options of a custom combobox or listbox. */
+export function listOptions(el: Element): Element[] {
+  const shown = (node: Element): boolean =>
+    node.getClientRects().length > 0 && getComputedStyle(node).visibility !== "hidden";
+  const root = el.getRootNode();
+  const scope = root instanceof Document || root instanceof ShadowRoot ? root : document;
+  const lists: Element[] = [];
+  if (el.getAttribute("role") === "listbox") lists.push(el);
+  const ids = `${el.getAttribute("aria-controls") ?? ""} ${el.getAttribute("aria-owns") ?? ""}`
+    .split(/\s+/)
+    .filter((id) => id.length > 0);
+  for (const id of ids) {
+    const list = scope.getElementById(id);
+    if (list) lists.push(list);
+  }
+  if (lists.length === 0) {
+    for (const list of document.querySelectorAll('[role="listbox"]')) {
+      if (shown(list)) lists.push(list);
+    }
+  }
+  const options: Element[] = [];
+  for (const list of lists) {
+    for (const option of list.querySelectorAll('[role="option"]')) {
+      if (shown(option) && !options.includes(option)) options.push(option);
+    }
+  }
+  return options;
+}
+
+export function fieldValue(el: Element): string {
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return el.value;
+  if (el instanceof HTMLSelectElement) return el.value;
+  return el.textContent.replace(/\s+/g, " ").trim();
+}
+
+export function fileNames(el: Element): string[] {
+  if (!(el instanceof HTMLInputElement) || el.files === null) return [];
+  return [...el.files].map((file) => file.name);
+}
+
+export function firstLabel(el: Element): Element | null {
+  return el instanceof HTMLInputElement && el.labels ? (el.labels[0] ?? null) : null;
+}
+
+export function blur(el: Element): void {
+  if (el instanceof HTMLElement) el.blur();
+}
+
+export function isMultiple(el: Element): boolean {
+  return el instanceof HTMLSelectElement && el.multiple;
+}
+
+export function typeable(el: Element): boolean {
+  return (
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLTextAreaElement ||
+    (el instanceof HTMLElement && el.isContentEditable)
+  );
+}
+
+export function isTextInput(el: Element): boolean {
+  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+}
+
+/** Values of password fields, including inside open shadow roots. */
+export function passwordValues(): string[] {
+  const values: string[] = [];
+  const visit = (root: Document | ShadowRoot): void => {
+    for (const input of root.querySelectorAll('input[type="password"]')) {
+      if (input instanceof HTMLInputElement && input.value.length > 0) values.push(input.value);
+    }
+    for (const host of root.querySelectorAll("*")) {
+      if (host.shadowRoot) visit(host.shadowRoot);
+    }
+  };
+  visit(document);
+  return values;
+}
