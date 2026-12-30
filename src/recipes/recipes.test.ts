@@ -268,7 +268,7 @@ test("An error thrown by run stops the replay and is reported.", async () => {
   assert.equal(result.ok, false);
   assert.ok(!result.ok);
   assert.equal(result.step, 2);
-  assert.match(result.reason, /policy denied select/);
+  assert.match(result.reason, /^Step 2 failed\. Target combobox\. the action failed or was refused\.$/);
   assert.equal(sent.length, 2);
   assert.equal(
     sent.some((action) => action.kind === "check"),
@@ -579,40 +579,6 @@ test("save fails when a target's name contains a value entered in the same run",
   assert.deepEqual(await readdir(dir), []);
 });
 
-test("an error thrown by run has the replay's values removed", async () => {
-  const { recipes } = await tempRecipes();
-  const saved = await recipes.save("job-apply", START, recordedForm());
-  const params = { ...replayParams(), first_name: MARK_FIRST };
-  const result = await recipes.replay(
-    saved,
-    params,
-    () => liveForm(),
-    (action) =>
-      action.kind === "fill"
-        ? Promise.reject(new Error(`could not type ${action.value} into the field`))
-        : Promise.resolve(),
-  );
-  assert.ok(!result.ok);
-  assert.equal(result.step, 1);
-  assert.ok(!result.reason.includes(MARK_FIRST));
-  assert.match(result.reason, /could not type \[value\] into the field/);
-});
-
-test("an error thrown by run during refill has the step values removed", async () => {
-  const { recipes } = await tempRecipes();
-  const result = await recipes.refill(
-    recordedForm(),
-    () => liveForm(),
-    (action) =>
-      action.kind === "upload"
-        ? Promise.reject(new Error(`ENOENT: no such file ${action.path}`))
-        : Promise.resolve(),
-  );
-  assert.ok(!result.ok);
-  assert.equal(result.step, 4);
-  assert.ok(!result.reason.includes(MARK_UPLOAD));
-});
-
 test("save fails when an address or frame holds a value entered in the same run", async () => {
   const { dir, recipes } = await tempRecipes();
   const fill: PerformedStep = {
@@ -653,26 +619,6 @@ test("save fails when a click picks a date cell", async () => {
       { action: { kind: "click", ref: "e1" }, target: key("gridcell", "15 March", 0, "Start date") },
     ]),
   );
-});
-
-test("a refill error removes a value shown in the target's name, ignoring case", async () => {
-  const { recipes } = await tempRecipes();
-  const button = key("button", `Continue as ${MARK_FIRST}`);
-  const result = await recipes.refill(
-    [
-      { action: { kind: "fill", ref: "e1", value: MARK_FIRST }, target: key("textbox", "First name") },
-      { action: { kind: "click", ref: "e2" }, target: button },
-    ],
-    () => page(START, [element("r1", key("textbox", "First name")), element("r2", button)]),
-    (action) =>
-      action.kind === "click"
-        ? Promise.reject(new Error(`blocked ${MARK_FIRST.toUpperCase()}`))
-        : Promise.resolve(),
-  );
-  assert.ok(!result.ok);
-  assert.equal(result.step, 2);
-  assert.ok(!result.reason.toLowerCase().includes(MARK_FIRST.toLowerCase()));
-  assert.match(result.reason, /^Step 2 failed\. Target button "Continue as \[value\]"\. blocked \[value\]$/);
 });
 
 test("an encoded value is caught even when the address has a malformed escape", async () => {
@@ -723,19 +669,54 @@ test("save fails when the recipe name contains a value entered in the same run",
   assert.deepEqual(await readdir(dir), []);
 });
 
-test("a replay error removes values in other capitals even next to characters that change length", async () => {
+test("a replay or refill reason never copies the error text from run or the target's name", async () => {
   const { recipes } = await tempRecipes();
   const saved = await recipes.save("job-apply", START, recordedForm());
-  const result = await recipes.replay(
+  const echo = (action: Action): Promise<void> =>
+    action.kind === "fill"
+      ? Promise.reject(new Error(`could not type ${action.value} near ΣΟΦΟΣ and HAUPTSTRASSE`))
+      : Promise.resolve();
+  const replayed = await recipes.replay(
     saved,
-    { ...replayParams(), first_name: "bob.ray@example.test" },
+    { ...replayParams(), first_name: MARK_FIRST },
     () => liveForm(),
-    (action) =>
-      action.kind === "fill"
-        ? Promise.reject(new Error("İstanbul office rejected BOB.RAY@EXAMPLE.TEST"))
-        : Promise.resolve(),
+    echo,
+  );
+  assert.ok(!replayed.ok);
+  assert.equal(replayed.reason, "Step 1 failed. Target textbox. the action failed or was refused.");
+
+  const button = key("button", `Continue as ${MARK_LAST}`);
+  const refilled = await recipes.refill(
+    [{ action: { kind: "click", ref: "e2" }, target: button }],
+    () => page(START, [element("r2", button)]),
+    () => Promise.reject(new Error(`blocked ${MARK_LAST}`)),
+  );
+  assert.ok(!refilled.ok);
+  assert.equal(refilled.reason, "Step 1 failed. Target button. the action failed or was refused.");
+});
+
+test("a missing target is reported without the target's name", async () => {
+  const { recipes } = await tempRecipes();
+  const button = key("button", `Continue as ${MARK_LAST}`);
+  const result = await recipes.refill(
+    [{ action: { kind: "click", ref: "e2" }, target: button }],
+    () => page(START, []),
+    () => Promise.resolve(),
   );
   assert.ok(!result.ok);
-  assert.ok(!result.reason.toLowerCase().includes("bob.ray"));
-  assert.match(result.reason, /^Step 1 failed\. .*İstanbul office rejected \[value\]$/);
+  assert.ok(!result.reason.includes(MARK_LAST));
+  assert.match(result.reason, /no exact target match/);
+});
+
+test("an accented value next to an invalid escape in an address is caught", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const steps: PerformedStep[] = [
+    { action: { kind: "fill", ref: "e1", value: "Zqxé" }, target: key("textbox", "Full name") },
+    { action: { kind: "goto", url: "https://jobs.example.test/p/Zqx%C3%A9%ff" } },
+  ];
+  await assert.rejects(recipes.save("accent", START, steps));
+  await assert.rejects(
+    recipes.save("accent", "https://jobs.example.test/u/%ff%5Aqx%C3%A9/apply", steps.slice(0, 1)),
+  );
+  assert.deepEqual(await readdir(dir), []);
 });

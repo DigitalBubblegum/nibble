@@ -37,6 +37,7 @@ const PICKING_KEYS = new Set([
   "PageDown",
   "Space",
 ]);
+const LENIENT_UTF8 = new TextDecoder("utf-8");
 const PERCENT_ESCAPE = /^%[0-9a-fA-F]{2}$/;
 /** Shorter values match too many labels by chance. */
 const MIN_VALUE_LENGTH = 3;
@@ -146,13 +147,14 @@ export class Recorder {
     return result + this.decodeRun(run);
   }
 
-  /** Falls back to decoding the ASCII escapes alone when the run is not valid UTF-8. */
+  /** Decodes the bytes of a run leniently, so an invalid byte becomes U+FFFD and the rest still decodes. */
   private decodeRun(run: string): string {
-    try {
-      return decodeURIComponent(run);
-    } catch {
-      return run.replace(/%[0-7][0-9a-fA-F]/g, (escape) => decodeURIComponent(escape));
+    if (run === "") return run;
+    const bytes = new Uint8Array(run.length / 3);
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Number.parseInt(run.slice(index * 3 + 1, index * 3 + 3), 16);
     }
+    return LENIENT_UTF8.decode(bytes);
   }
 
   private slug(value: string): string {

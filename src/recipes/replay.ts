@@ -1,4 +1,3 @@
-import { basename } from "node:path";
 import type {
   Action,
   ElementKey,
@@ -11,6 +10,9 @@ import type {
 import { RecipeFile } from "./file.ts";
 import { Recorder } from "./recorder.ts";
 import { RecipeUrls } from "./urls.ts";
+
+/** An error raised by replay itself, whose message holds no page text or value. */
+class StepError extends Error {}
 
 export class Replay {
   private readonly files = new RecipeFile();
@@ -27,7 +29,11 @@ export class Replay {
     try {
       parsed = this.files.parse(recipe);
     } catch (error) {
-      return this.fail(0, error);
+      return {
+        ok: false,
+        step: 0,
+        reason: error instanceof Error ? error.message : "The recipe is invalid.",
+      };
     }
 
     const paramError = this.checkParams(parsed, params);
@@ -46,12 +52,7 @@ export class Replay {
         }
         await run(action);
       } catch (error) {
-        return this.fail(
-          number,
-          error,
-          step.kind === "goto" ? undefined : step.target,
-          this.paramValues(params),
-        );
+        return this.fail(number, error, step.kind === "goto" ? undefined : step.target);
       }
     }
     return { ok: true };
@@ -67,7 +68,7 @@ export class Replay {
       try {
         await run(this.refillAction(step, current()));
       } catch (error) {
-        return this.fail(number, error, step.target, this.stepValues(steps));
+        return this.fail(number, error, step.target);
       }
     }
     return { ok: true };
@@ -123,18 +124,18 @@ export class Replay {
     if (step.kind === "press") return { kind: "press", ref, key: step.key };
     const value = params[step.param];
     if (step.kind === "fill") {
-      if (typeof value !== "string") throw new Error(`parameter ${step.param} must be a string`);
+      if (typeof value !== "string") throw new StepError(`parameter ${step.param} must be a string`);
       return { kind: "fill", ref, value };
     }
     if (step.kind === "upload") {
-      if (typeof value !== "string") throw new Error(`parameter ${step.param} must be a string`);
+      if (typeof value !== "string") throw new StepError(`parameter ${step.param} must be a string`);
       return { kind: "upload", ref, path: value };
     }
     if (step.kind === "select") {
-      if (!Array.isArray(value)) throw new Error(`parameter ${step.param} must be a list of strings`);
+      if (!Array.isArray(value)) throw new StepError(`parameter ${step.param} must be a list of strings`);
       return { kind: "select", ref, values: value };
     }
-    if (typeof value !== "boolean") throw new Error(`parameter ${step.param} must be a boolean`);
+    if (typeof value !== "boolean") throw new StepError(`parameter ${step.param} must be a boolean`);
     return { kind: "check", ref, checked: value };
   }
 
@@ -142,7 +143,7 @@ export class Replay {
     if (step.action.kind === "goto") return step.action;
     const target = step.target;
     if (target === undefined) {
-      throw new Error("A recorded action is missing its element key. Capture the page and try again.");
+      throw new StepError("A recorded action is missing its element key. Capture the page and try again.");
     }
     const ref = this.match(target, state);
     const action = step.action;
@@ -161,76 +162,20 @@ export class Replay {
       if (match !== undefined) return match.ref;
     }
     if (matches.length === 0) {
-      throw new Error(
-        `no exact target match for ${target.role} "${target.label}". The field was renamed or is missing. Record the recipe again.`,
+      throw new StepError(
+        "no exact target match. The field was renamed or is missing. Record the recipe again.",
       );
     }
-    throw new Error(
-      `several elements match target ${target.role} "${target.label}". Record the recipe again.`,
-    );
+    throw new StepError("several elements match the target. Record the recipe again.");
   }
 
-  private paramValues(params: Record<string, ParamValue>): string[] {
-    const values = Object.values(params).flatMap((value) => (Array.isArray(value) ? value : [value]));
-    return values.filter((value) => typeof value === "string").flatMap((value) => [value, basename(value)]);
-  }
-
-  private stepValues(steps: PerformedStep[]): string[] {
-    return steps.flatMap(({ action }) => {
-      if (action.kind === "fill") return [action.value];
-      if (action.kind === "select") return action.values;
-      if (action.kind === "upload") return [action.path, basename(action.path)];
-      return [];
-    });
-  }
-
-  /** Replaces every match of every value, ignoring case, by marking the matched ranges and rebuilding once. */
-  private scrub(message: string, values: string[]): string {
-    const { lowered, startOf, endOf } = this.lowerWithMap(message);
-    const ranges: [number, number][] = [];
-    for (const value of new Set(values)) {
-      const needle = value.toLowerCase();
-      if (needle === "") continue;
-      for (let at = lowered.indexOf(needle); at !== -1; at = lowered.indexOf(needle, at + 1)) {
-        ranges.push([startOf[at] ?? 0, endOf[at + needle.length - 1] ?? message.length]);
-      }
-    }
-    ranges.sort((left, right) => left[0] - right[0]);
-    let result = "";
-    let from = 0;
-    for (const [start, end] of ranges) {
-      if (end <= from) continue;
-      if (start >= from) result += `${message.slice(from, start)}[value]`;
-      from = end;
-    }
-    return result + message.slice(from);
-  }
-
-  /** Lower-cases one character at a time and remembers where each lowered unit came from. */
-  private lowerWithMap(text: string): { lowered: string; startOf: number[]; endOf: number[] } {
-    let lowered = "";
-    const startOf: number[] = [];
-    const endOf: number[] = [];
-    let index = 0;
-    for (const char of text) {
-      const lower = char.toLowerCase();
-      for (let unit = 0; unit < lower.length; unit += 1) {
-        startOf.push(index);
-        endOf.push(index + char.length);
-      }
-      lowered += lower;
-      index += char.length;
-    }
-    return { lowered, startOf, endOf };
-  }
-
-  private fail(step: number, error: unknown, target?: ElementKey, values: string[] = []): ReplayResult {
-    const detail = error instanceof Error ? error.message : "replay failed";
-    const where = target === undefined ? "" : ` Target ${target.role} "${target.label}".`;
-    return {
-      ok: false,
-      step,
-      reason: `Step ${String(step)} failed.${this.scrub(`${where} ${detail}`, values)}`,
-    };
+  /**
+   * Reports the step and the target's role only. Text thrown by `run` is never copied,
+   * because it can quote page text or a typed value; only this module's own messages are kept.
+   */
+  private fail(step: number, error: unknown, target?: ElementKey): ReplayResult {
+    const detail = error instanceof StepError ? error.message : "the action failed or was refused.";
+    const where = target === undefined ? "" : ` Target ${target.role}.`;
+    return { ok: false, step, reason: `Step ${String(step)} failed.${where} ${detail}` };
   }
 }
