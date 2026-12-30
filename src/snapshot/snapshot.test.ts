@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import type { PageElement, PageState, Ref } from "../contracts.ts";
 import { startFixtureServer, type FixtureServer, type PageName } from "../../test/support/fixture-server.ts";
+import { createRecipes } from "../recipes/index.ts";
 import { createSnapshotter, render, renderDiff } from "./index.ts";
 
 const FORM_FIXTURES = ["simple-form", "job-form", "framed-form", "multi-step"] as const;
@@ -915,4 +918,60 @@ test("referenced password inputs never contribute their value to names", async (
   const password = typed.state.elements.find((element) => element.inputType === "password");
   assert.ok(password);
   assert.equal(password.value, "••••");
+});
+
+test("number inputs are reported as spinbutton, apart from text fields", async () => {
+  await page.setContent(`<!doctype html>
+    <html lang="en">
+      <head><title>Numbers</title></head>
+      <body>
+        <label>Name <input name="name" /></label>
+        <label>Find <input type="search" name="q" /></label>
+        <label>Years <input type="number" name="years" value="4" /></label>
+        <label>Seats <input type="number" name="seats" required /></label>
+        <span id="count-label">Count</span>
+        <div role="spinbutton" tabindex="0" aria-labelledby="count-label" aria-valuenow="2">2</div>
+      </body>
+    </html>`);
+  const { state } = await createSnapshotter().capture(page);
+  const byLabel = (label: string): PageElement | undefined =>
+    state.elements.find((element) => element.key.label === label);
+  assert.equal(byLabel("Name")?.key.role, "text");
+  assert.equal(byLabel("Find")?.key.role, "text");
+  const years = byLabel("Years");
+  assert.ok(years);
+  assert.equal(years.key.role, "spinbutton");
+  assert.equal(years.inputType, "number");
+  assert.equal(years.value, "4");
+  assert.equal(byLabel("Seats")?.key.role, "spinbutton");
+  assert.equal(byLabel("Seats")?.required, true);
+  assert.equal(byLabel("Count")?.key.role, "spinbutton");
+  const lines = render(state, browserOptions).split("\n");
+  assert.ok(lines.includes(`${years.ref} spinbutton "Years" = "4"`));
+});
+
+test("a recipe refuses arrow presses on a captured number input", async () => {
+  await page.setContent(`<!doctype html>
+    <html lang="en">
+      <head><title>Numbers</title></head>
+      <body><label>Years <input type="number" name="years" /></label></body>
+    </html>`);
+  const { state } = await createSnapshotter().capture(page);
+  const years = state.elements.find((element) => element.key.label === "Years");
+  assert.ok(years);
+  const dir = await mkdtemp(join(tmpdir(), "nibble-snapshot-recipes-"));
+  try {
+    const recipes = createRecipes(dir);
+    for (const key of ["ArrowUp", "ArrowDown", "PageUp", "End"]) {
+      await assert.rejects(
+        recipes.save("years", "http://fixture.test/numbers", [
+          { action: { kind: "press", ref: years.ref, key }, target: years.key },
+        ]),
+        /spinbutton/,
+      );
+    }
+    assert.deepEqual(await readdir(dir), []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
