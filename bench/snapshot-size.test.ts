@@ -1,38 +1,36 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { chromium, type Browser } from "playwright";
+import { createSnapshotter, render, renderDiff } from "../src/snapshot/index.ts";
+import { startFixtureServer, type FixtureServer } from "../test/support/fixture-server.ts";
 
-test("CI checks fixture snapshot size against spec 04 limits once snapshot is merged", async () => {
-  let snapshot: { createSnapshotter?: unknown; render?: unknown } | undefined;
+const options = { tier: "browser" as const, budget: 2_000 };
+
+function tokens(text: string): number {
+  return Math.ceil(text.length / 4);
+}
+
+test("CI checks fixture snapshot size against the spec 04 limits: job-form at most 800, the country diff at most 100", async () => {
+  let server: FixtureServer | undefined;
+  let browser: Browser | undefined;
   try {
-    const snapshotModule = "../src/snapshot/index.ts";
-    snapshot = (await import(snapshotModule)) as {
-      createSnapshotter?: unknown;
-      render?: unknown;
-    };
-  } catch {
-    snapshot = undefined;
-  }
-  if (snapshot?.createSnapshotter === undefined || snapshot.render === undefined) {
-    assert.equal(snapshot, undefined);
-    return;
-  }
-  const { chromium } = await import("playwright");
-  const { startFixtureServer } = await import("../test/support/fixture-server.ts");
-  const server = await startFixtureServer();
-  const browser = await chromium.launch();
-  try {
+    server = await startFixtureServer();
+    browser = await chromium.launch();
     const page = await browser.newPage();
     await page.goto(server.url("job-form"));
-    const capturer = (
-      snapshot.createSnapshotter as () => { capture: (page: unknown) => Promise<{ state: unknown }> }
-    )();
-    const captured = await capturer.capture(page);
-    const render = snapshot.render as (state: unknown, options: { tier: string; budget: number }) => string;
-    const text = render(captured.state, { tier: "browser", budget: 2000 });
-    const tokens = Math.ceil(text.length / 4);
-    assert.ok(tokens <= 800, `job-form snapshot is ${String(tokens)} estimated tokens`);
+    const snapshotter = createSnapshotter();
+    const before = await snapshotter.capture(page);
+    const full = render(before.state, options);
+    assert.ok(tokens(full) <= 800, `job-form snapshot is ${String(tokens(full))} estimated tokens`);
+
+    await page.getByRole("combobox", { name: "Country" }).click();
+    await page.getByRole("option", { name: "Canada" }).click();
+    await page.getByLabel("Province").waitFor();
+    const after = await snapshotter.capture(page);
+    const diff = renderDiff(before.state, after.state, options);
+    assert.ok(tokens(diff) <= 100, `country diff is ${String(tokens(diff))} estimated tokens`);
   } finally {
-    await browser.close();
-    await server.close();
+    await browser?.close();
+    await server?.close();
   }
 });

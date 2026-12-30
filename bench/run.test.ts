@@ -4,9 +4,10 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Arms } from "./arms.ts";
-import { Claude } from "./claude.ts";
+import { Arms, PLAYWRIGHT_MCP_VERSION } from "./arms.ts";
+import { Claude, type ClaudeClient, type ClaudeRunResult } from "./claude.ts";
 import { Harness } from "./harness.ts";
+import { RunsFileReader } from "./runs-file.ts";
 import { Tasks } from "./tasks.ts";
 
 test("the harness prints the number of runs planned and asks before starting", async () => {
@@ -67,9 +68,104 @@ process.stdout.write(${JSON.stringify(recorded)});
     { encoding: "utf8", env: { ...process.env, BENCH_STREAM_OUT: join(dir, "stream.jsonl") } },
   );
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  const saved = JSON.parse(await readFile(out, "utf8")) as { runs: { arm: string }[] };
+  const saved = RunsFileReader.parse(JSON.parse(await readFile(out, "utf8")) as unknown);
   assert.equal(saved.runs.length, 1);
   assert.equal(saved.runs[0]?.arm, "playwright-mcp");
+});
+
+function fakeClient(result: Partial<ClaudeRunResult> | Error): ClaudeClient {
+  return {
+    run: () =>
+      result instanceof Error
+        ? Promise.reject(result)
+        : Promise.resolve({ stdout: "", stderr: "", exitCode: 0, durationMs: 5, ...result }),
+  };
+}
+
+async function runOnce(client: ClaudeClient, arm = "playwright-mcp", task = "article") {
+  const dir = await mkdtemp(join(tmpdir(), "nibble-harness-"));
+  const out = join(dir, "runs.json");
+  const result = await Harness.run({
+    arm,
+    repeats: 1,
+    tasks: [task],
+    confirm: () => Promise.resolve(true),
+    log: () => undefined,
+    claude: client,
+    out,
+    versionOf: (command) => Promise.resolve(`${command} 9.9.9`),
+  });
+  const saved = RunsFileReader.parse(JSON.parse(await readFile(out, "utf8")) as unknown);
+  return { dir, result, saved };
+}
+
+test("a crashed Claude process is a failed run with its reason, not a 0-token success", async () => {
+  const { saved } = await runOnce(fakeClient({ exitCode: 3, stderr: "boom | \u001b[31mred\nmore" }));
+  const run = saved.runs[0];
+  assert.ok(run);
+  assert.equal(run.status, "failed");
+  assert.equal(run.correct, false);
+  assert.match(run.error ?? "", /exited 3: boom/);
+  assert.doesNotMatch(run.error ?? "", /[|\n]/);
+
+  const missing = await runOnce(fakeClient(new Error("spawn claude ENOENT")));
+  const missingRun = missing.saved.runs[0];
+  assert.ok(missingRun);
+  assert.equal(missingRun.status, "failed");
+  assert.match(missingRun.error ?? "", /did not start/);
+
+  const killed = await runOnce(fakeClient({ exitCode: null }));
+  assert.match(killed.saved.runs[0]?.error ?? "", /was killed/);
+});
+
+test("an answer is not graded correct when Claude Code exited with an error", async () => {
+  const recorded = await readFile(new URL("./recorded/success.jsonl", import.meta.url), "utf8");
+  const { saved } = await runOnce(fakeClient({ stdout: recorded, exitCode: 1 }));
+  const run = saved.runs[0];
+  assert.ok(run);
+  assert.equal(run.status, "failed");
+  assert.equal(run.correct, false);
+});
+
+test("the runs file saves tool versions, the reported model and the raw stream of every run", async () => {
+  const recorded = await readFile(new URL("./recorded/success.jsonl", import.meta.url), "utf8");
+  const { dir, saved } = await runOnce(fakeClient({ stdout: recorded }));
+  assert.equal(saved.model, "claude-sonnet-5-6");
+  assert.deepEqual(saved.reportedModels, ["claude-sonnet-5"]);
+  assert.equal(saved.toolVersions["@playwright/mcp"], PLAYWRIGHT_MCP_VERSION);
+  assert.equal(saved.toolVersions["claude-code"], "2.1.200");
+  const run = saved.runs[0];
+  assert.ok(run?.rawFile);
+  assert.equal(await readFile(join(dir, run.rawFile), "utf8"), recorded);
+  assert.equal(run.status, "complete");
+  assert.equal(run.correct, true);
+
+  const cli = await runOnce(fakeClient({ stdout: recorded }), "agent-browser");
+  assert.equal(cli.saved.toolVersions["agent-browser"], "agent-browser 9.9.9");
+});
+
+test("Playwright MCP is pinned and agent-browser loads no MCP server", () => {
+  const arms = Arms.catalog();
+  for (const id of ["screenshots", "playwright-mcp"]) {
+    assert.ok(arms.get(id).mcp?.args.includes(`@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}`), id);
+  }
+  assert.deepEqual(arms.mcpConfig(arms.get("agent-browser")), { mcpServers: {} });
+});
+
+test("unknown tasks and unavailable arms are refused before the owner is asked", async () => {
+  let asked = false;
+  const base = {
+    repeats: 1,
+    confirm: () => {
+      asked = true;
+      return Promise.resolve(true);
+    },
+    log: () => undefined,
+    claude: fakeClient({}),
+  };
+  await assert.rejects(Harness.run({ ...base, arm: "playwright-mcp", tasks: ["nope"] }), /Unknown task/);
+  await assert.rejects(Harness.run({ ...base, arm: "nibble", tasks: ["article"] }), /needs 11-mcp/);
+  assert.equal(asked, false);
 });
 
 test("Claude argv loads only the arm MCP server and streams JSON", () => {
@@ -77,18 +173,22 @@ test("Claude argv loads only the arm MCP server and streams JSON", () => {
   const argv = new Claude("claude").argv({
     prompt: "Read the page",
     arm,
-    model: "claude-sonnet-5",
+    model: "claude-sonnet-5-6",
     mcpConfigPath: "/tmp/mcp.json",
   });
   assert.ok(argv.includes("-p"));
   assert.ok(argv.includes("--output-format"));
   assert.ok(argv.includes("stream-json"));
   assert.ok(argv.includes("--verbose"));
+  assert.deepEqual(argv.slice(argv.indexOf("--setting-sources"), argv.indexOf("--setting-sources") + 2), [
+    "--setting-sources",
+    "project",
+  ]);
   assert.ok(argv.includes("--strict-mcp-config"));
   assert.ok(argv.includes("--mcp-config"));
   assert.ok(argv.includes("/tmp/mcp.json"));
   assert.ok(argv.includes("--model"));
-  assert.ok(argv.includes("claude-sonnet-5"));
+  assert.ok(argv.includes("claude-sonnet-5-6"));
 });
 
 test("baseline arms are config entries for screenshots, Playwright MCP and agent-browser", () => {

@@ -20,6 +20,7 @@ export interface ParsedStream {
   durationMs: number | undefined;
   answer: string;
   model: string | undefined;
+  claudeCodeVersion: string | undefined;
 }
 
 interface AssistantHold {
@@ -38,6 +39,7 @@ export class Tokens {
   readonly durationMs: number | undefined;
   readonly answer: string;
   readonly model: string | undefined;
+  readonly claudeCodeVersion: string | undefined;
 
   constructor(parsed: ParsedStream) {
     this.status = parsed.status;
@@ -46,6 +48,7 @@ export class Tokens {
     this.durationMs = parsed.durationMs;
     this.answer = parsed.answer;
     this.model = parsed.model;
+    this.claudeCodeVersion = parsed.claudeCodeVersion;
   }
 
   static parse(ndjson: string): Tokens {
@@ -87,6 +90,7 @@ export class Tokens {
     let durationMs: number | undefined;
     let answer = "";
     let model: string | undefined;
+    let claudeCodeVersion: string | undefined;
     let sawResult = false;
 
     for (const line of ndjson.split("\n")) {
@@ -94,8 +98,9 @@ export class Tokens {
       if (trimmed === "") continue;
       const event = Tokens.readEvent(trimmed);
       if (event === undefined) continue;
-      if (event.type === "system" && event.subtype === "init" && typeof event.model === "string") {
-        model = event.model;
+      if (event.type === "system" && event.subtype === "init") {
+        if (typeof event.model === "string") model = event.model;
+        if (typeof event.claude_code_version === "string") claudeCodeVersion = event.claude_code_version;
       }
       if (event.type === "assistant") {
         const hold = Tokens.readAssistant(event);
@@ -131,6 +136,7 @@ export class Tokens {
       durationMs,
       answer,
       model,
+      claudeCodeVersion,
     };
   }
 

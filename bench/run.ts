@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { Claude } from "./claude.ts";
-import { Harness } from "./harness.ts";
+import { DEFAULT_MODEL, Harness } from "./harness.ts";
 
 interface Cli {
   arm: string;
@@ -11,6 +11,7 @@ interface Cli {
   claude: string;
   out: string | undefined;
   model: string;
+  maxBudgetUsd: number | undefined;
 }
 
 function parse(argv: string[]): Cli {
@@ -21,7 +22,8 @@ function parse(argv: string[]): Cli {
     yes: false,
     claude: "claude",
     out: undefined,
-    model: "claude-sonnet-5",
+    model: DEFAULT_MODEL,
+    maxBudgetUsd: undefined,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
@@ -46,9 +48,12 @@ function parse(argv: string[]): Cli {
     } else if (flag === "--model" && value !== undefined) {
       cli.model = value;
       i += 1;
+    } else if (flag === "--max-budget-usd" && value !== undefined) {
+      cli.maxBudgetUsd = Number(value);
+      i += 1;
     } else if (flag === "--help") {
       stdout.write(
-        "Usage: node bench/run.ts --arm <id> [--task <id>] [--repeats 5] [--yes] [--claude claude] [--out runs.json]\n",
+        "Usage: node bench/run.ts --arm <id> [--task <id>] [--repeats 5] [--model id] [--max-budget-usd 1] [--yes] [--claude claude] [--out runs.json]\n",
       );
       process.exit(0);
     }
@@ -56,6 +61,8 @@ function parse(argv: string[]): Cli {
   if (cli.arm === "") throw new Error("Pass --arm. Example: node bench/run.ts --arm playwright-mcp");
   if (!Number.isInteger(cli.repeats) || cli.repeats < 1)
     throw new Error("--repeats must be a positive integer.");
+  if (cli.maxBudgetUsd !== undefined && !(Number.isFinite(cli.maxBudgetUsd) && cli.maxBudgetUsd > 0))
+    throw new Error("--max-budget-usd must be a positive number.");
   return cli;
 }
 
@@ -83,6 +90,8 @@ const result = await Harness.run({
   },
   claude: new Claude(cli.claude).client(),
   model: cli.model,
+  claudeCommand: cli.claude,
   ...(cli.out === undefined ? {} : { out: cli.out }),
+  ...(cli.maxBudgetUsd === undefined ? {} : { maxBudgetUsd: cli.maxBudgetUsd }),
 });
 if (!result.started) process.exit(2);

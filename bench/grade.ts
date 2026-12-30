@@ -32,22 +32,38 @@ export class Grade {
     return { correct: wrong.length === 0 && missing.length === 0, wrong, missing };
   }
 
-  volume(submissions: unknown[]): GradeResult {
-    if (submissions.length !== 10) {
-      return { correct: false, wrong: [], missing: ["volume"] };
-    }
+  /**
+   * Grades the volume task: each of the ten variants `job-form/1` to `job-form/10` needs a submission.
+   * When a variant was submitted more than once, its last submission is graded.
+   */
+  volume(submissions: unknown[], count = 10): GradeResult {
     const wrong: string[] = [];
     const missing: string[] = [];
-    submissions.forEach((item, index) => {
-      const graded = this.submission(item);
-      for (const field of graded.wrong) wrong.push(`${String(index + 1)}.${field}`);
-      for (const field of graded.missing) missing.push(`${String(index + 1)}.${field}`);
-    });
+    const parsed = submissions.map((item) => Grade.readSubmission(item));
+    for (let n = 1; n <= count; n += 1) {
+      const form = `job-form/${String(n)}`;
+      const last = [...parsed].reverse().find((item) => item?.form === form);
+      if (last === undefined) {
+        missing.push(form);
+        continue;
+      }
+      const graded = this.submission(last);
+      for (const field of graded.wrong) wrong.push(`${form}.${field}`);
+      for (const field of graded.missing) missing.push(`${form}.${field}`);
+    }
     return { correct: wrong.length === 0 && missing.length === 0, wrong, missing };
   }
 
-  static answer(expected: string, actual: string): boolean {
-    return actual.toLowerCase().includes(expected.toLowerCase());
+  /** Every expected fact must appear in the answer, numbers as whole numbers ("4.2" does not match "14.2"). */
+  static answer(expected: string[], actual: string): boolean {
+    const text = actual.toLowerCase();
+    return expected.every((fact) => {
+      const want = fact.toLowerCase();
+      if (!/^[\d.]+$/.test(want) || !Number.isFinite(Number(want))) return text.includes(want);
+      // Built from a digits-and-dot string checked just above, so the pattern is fixed and safe.
+      // eslint-disable-next-line security/detect-non-literal-regexp -- input is validated as digits above
+      return new RegExp(`(?<![\\d.])${want.replace(".", "\\.")}(?![\\d]|\\.\\d)`).test(text);
+    });
   }
 
   private static matches(field: string, want: string, got: string): boolean {

@@ -1,20 +1,24 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { stdout } from "node:process";
-import { Report, type ReportInput, type RunRecord } from "./report.ts";
+import { stderr, stdout } from "node:process";
+import { Report, type RunsFile } from "./report.ts";
+import { RunsFileReader } from "./runs-file.ts";
 
 interface Cli {
-  input: string;
+  inputs: string[];
   json: string;
   md: string;
 }
 
+const usage =
+  "Usage: node bench/make-report.ts --in runs-a.json [--in runs-b.json ...] --json report.json --md report.md\n";
+
 function parse(argv: string[]): Cli {
-  const cli: Cli = { input: "", json: "bench/report.json", md: "bench/report.md" };
+  const cli: Cli = { inputs: [], json: "bench/report.json", md: "bench/report.md" };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     const value = argv[i + 1];
     if (flag === "--in" && value !== undefined) {
-      cli.input = value;
+      cli.inputs.push(value);
       i += 1;
     } else if (flag === "--json" && value !== undefined) {
       cli.json = value;
@@ -23,45 +27,40 @@ function parse(argv: string[]): Cli {
       cli.md = value;
       i += 1;
     } else if (flag === "--help") {
-      stdout.write("Usage: node bench/make-report.ts --in runs.json --json report.json --md report.md\n");
+      stdout.write(usage);
       process.exit(0);
+    } else {
+      throw new Error(`Unknown or incomplete option ${String(flag)}. ${usage}`);
     }
   }
-  if (cli.input === "") throw new Error("Pass --in with the runs JSON written by bench/run.ts.");
+  if (cli.inputs.length === 0) throw new Error("Pass --in with a runs file written by bench/run.ts.");
   return cli;
 }
 
-function readInput(raw: unknown): ReportInput {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new Error("Runs file must be a JSON object.");
+async function load(path: string): Promise<RunsFile> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch {
+    throw new Error(`Cannot read runs file ${path}.`);
   }
-  const body = raw as Record<string, unknown>;
-  if (typeof body.model !== "string" || typeof body.date !== "string") {
-    throw new Error("Runs file must include model and date.");
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error(`Runs file ${path} is not valid JSON.`);
   }
-  if (
-    body.toolVersions === null ||
-    typeof body.toolVersions !== "object" ||
-    Array.isArray(body.toolVersions)
-  ) {
-    throw new Error("Runs file must include toolVersions.");
-  }
-  if (!Array.isArray(body.runs)) throw new Error("Runs file must include a runs array.");
-  const toolVersions: Record<string, string> = {};
-  for (const [key, value] of Object.entries(body.toolVersions as Record<string, unknown>)) {
-    if (typeof value !== "string") throw new Error("Each tool version must be a string.");
-    toolVersions[key] = value;
-  }
-  return {
-    model: body.model,
-    date: body.date,
-    toolVersions,
-    runs: body.runs as RunRecord[],
-  };
+  return RunsFileReader.parse(raw, path);
 }
 
-const cli = parse(process.argv.slice(2));
-const input = readInput(JSON.parse(await readFile(cli.input, "utf8")) as unknown);
-const report = new Report(input).build();
-await writeFile(cli.json, `${JSON.stringify(report, null, 2)}\n`);
-await writeFile(cli.md, report.markdown);
+try {
+  const cli = parse(process.argv.slice(2));
+  const files = await Promise.all(cli.inputs.map((path) => load(path)));
+  const report = new Report(files).build();
+  await writeFile(cli.json, `${JSON.stringify(report, null, 2)}\n`);
+  await writeFile(cli.md, report.markdown);
+  stdout.write(`${report.target80.reason}\n`);
+} catch (error: unknown) {
+  stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  process.exit(1);
+}

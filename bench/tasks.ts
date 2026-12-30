@@ -131,9 +131,10 @@ export class Tasks {
     throw new Error(`No expected fields for ${form}.`);
   }
 
-  expectedAnswer(taskId: string): string {
-    if (taskId === "article") return "11.7";
-    if (taskId === "spa") return "31";
+  /** Facts a read answer must contain. */
+  expectedAnswer(taskId: string): string[] {
+    if (taskId === "article") return ["11.7"];
+    if (taskId === "spa") return ["Fixture Point", "31"];
     throw new Error(`Task ${taskId} is not a read task.`);
   }
 }

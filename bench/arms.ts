@@ -12,6 +12,10 @@ export interface CliTool {
 export interface Arm {
   id: string;
   title: string;
+  /** The tool and version this arm uses, pinned so runs on different days use the same code. */
+  tool?: { name: string; version: string };
+  /** For a tool that cannot be pinned here, the command that prints its installed version. */
+  versionCommand?: CliTool;
   promptAddition: string;
   allowedTools: string[];
   builtinTools: string;
@@ -19,6 +23,10 @@ export interface Arm {
   cli?: CliTool;
   available: boolean;
 }
+
+/** Pinned so runs on different days use the same Playwright MCP. */
+export const PLAYWRIGHT_MCP_VERSION = "0.0.88";
+const playwrightMcp = `@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}`;
 
 const screenshotTools = [
   "mcp__playwright__browser_navigate",
@@ -42,12 +50,13 @@ const arms: Arm[] = [
     title: "Screenshots",
     promptAddition:
       "Use screenshots and coordinate mouse input only. Do not request accessibility snapshots or element refs.",
+    tool: { name: "@playwright/mcp", version: PLAYWRIGHT_MCP_VERSION },
     allowedTools: screenshotTools,
     builtinTools: "",
     mcp: {
       name: "playwright",
       command: "npx",
-      args: ["@playwright/mcp", "--caps=vision", "--headless", "--isolated"],
+      args: ["--yes", playwrightMcp, "--caps=vision", "--headless", "--isolated"],
     },
     available: true,
   },
@@ -55,12 +64,13 @@ const arms: Arm[] = [
     id: "playwright-mcp",
     title: "Playwright MCP",
     promptAddition: "Use Playwright MCP accessibility snapshots, which are the default text snapshots.",
+    tool: { name: "@playwright/mcp", version: PLAYWRIGHT_MCP_VERSION },
     allowedTools: ["mcp__playwright__*"],
     builtinTools: "",
     mcp: {
       name: "playwright",
       command: "npx",
-      args: ["@playwright/mcp", "--headless", "--isolated"],
+      args: ["--yes", playwrightMcp, "--headless", "--isolated"],
     },
     available: true,
   },
@@ -72,7 +82,7 @@ const arms: Arm[] = [
     allowedTools: ["Bash(agent-browser *)"],
     builtinTools: "Bash",
     cli: { command: "agent-browser", args: [] },
-    mcp: { name: "agent-browser", command: "agent-browser", args: ["mcp"] },
+    versionCommand: { command: "agent-browser", args: ["--version"] },
     available: true,
   },
   {
@@ -133,6 +143,10 @@ export class Arms {
       builtinTools: arm.builtinTools,
       available: arm.available,
     };
+    if (arm.tool !== undefined) copy.tool = { ...arm.tool };
+    if (arm.versionCommand !== undefined) {
+      copy.versionCommand = { command: arm.versionCommand.command, args: [...arm.versionCommand.args] };
+    }
     if (arm.mcp !== undefined)
       copy.mcp = { name: arm.mcp.name, command: arm.mcp.command, args: [...arm.mcp.args] };
     if (arm.cli !== undefined) copy.cli = { command: arm.cli.command, args: [...arm.cli.args] };
