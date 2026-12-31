@@ -1,6 +1,11 @@
 import type { Frame, Page } from "playwright";
 import type { BlockKind } from "../contracts.ts";
 
+/** Cloudflare Turnstile's widget frame. Its page-level scripts on other hosts are not challenges. */
+function isTurnstile(url: URL): boolean {
+  return hostIs(url, "challenges.cloudflare.com") && url.pathname.includes("/turnstile/");
+}
+
 /**
  * Frames that only show a challenge to a person. An invisible reCAPTCHA anchor is left out:
  * it runs in the background and challenges nobody until it opens a bframe.
@@ -14,6 +19,7 @@ const CAPTCHA_FRAMES: ((url: URL) => boolean)[] = [
   (url) => hostIs(url, "arkoselabs.com") || hostIs(url, "funcaptcha.com"),
   (url) => hostIs(url, "captcha-delivery.com"),
   (url) => hostIs(url, "geetest.com"),
+  isTurnstile,
 ];
 
 /** Wording that challenge and bot-wall pages put in their title or heading. */
@@ -58,24 +64,46 @@ function hostIs(url: URL, domain: string): boolean {
   return url.hostname === domain || url.hostname.endsWith(`.${domain}`);
 }
 
-function isCaptchaUrl(raw: string): boolean {
+/** The address of a captcha frame, or null when the frame is anything else. */
+function captchaUrl(raw: string): URL | null {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  return CAPTCHA_FRAMES.some((matches) => matches(url)) ? url : null;
+}
+
+/**
+ * A Turnstile widget stays on the page once passed, often without the person doing anything.
+ * It counts as passed when every Turnstile answer field on the page that holds it has a value.
+ */
+async function turnstilePassed(frame: Frame): Promise<boolean> {
+  const parent = frame.parentFrame();
+  if (parent === null) return false;
+  try {
+    const passed: unknown = await parent.evaluate(() => {
+      const answers = [...document.querySelectorAll('input[name="cf-turnstile-response"]')];
+      // With no answer field to read, it cannot be told apart from a passed one: report nothing.
+      return answers.every((answer) => answer instanceof HTMLInputElement && answer.value.length > 0);
+    });
+    return passed === true;
+  } catch {
     return false;
   }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return false;
-  return CAPTCHA_FRAMES.some((matches) => matches(url));
 }
 
 async function shownChallengeFrame(frame: Frame): Promise<boolean> {
-  if (!isCaptchaUrl(frame.url())) return false;
+  const url = captchaUrl(frame.url());
+  if (url === null) return false;
   try {
     const element = await frame.frameElement();
     if (!(await element.isVisible())) return false;
     const box = await element.boundingBox();
-    return box !== null && box.width >= MIN_FRAME_PX && box.height >= MIN_FRAME_PX;
+    if (box === null || box.width < MIN_FRAME_PX || box.height < MIN_FRAME_PX) return false;
+    return !(isTurnstile(url) && (await turnstilePassed(frame)));
   } catch {
     return false;
   }
