@@ -91,13 +91,13 @@ export class NibbleMcp {
       const input = Tools.parse(name, args);
       switch (name) {
         case "open":
-          return NibbleMcp.ok(NibbleMcp.result(await this.#bridge.open(input as OpenInput)));
+          return NibbleMcp.ok((await this.#bridge.open(input as OpenInput)).text);
         case "act":
           return NibbleMcp.outcome(await this.#bridge.act(input as ActInput));
         case "look":
-          return NibbleMcp.ok(NibbleMcp.result(await this.#bridge.look(NibbleMcp.look(input as LookInput))));
+          return NibbleMcp.ok((await this.#bridge.look(NibbleMcp.look(input as LookInput))).text);
         case "finish":
-          return NibbleMcp.ok(NibbleMcp.result(await this.#bridge.finish(input as FinishInput)));
+          return NibbleMcp.ok((await this.#bridge.finish(input as FinishInput)).text);
         case "replay":
           return NibbleMcp.outcome(await this.#bridge.replay(input as ReplayInput));
         case "sessions":
@@ -119,16 +119,9 @@ export class NibbleMcp {
     return next;
   }
 
-  /** Temporary until the engine header lands in a separate PR. */
-  static result(result: Result): string {
-    const header = `Session ${result.session} is ${result.status}.`;
-    if (result.text.startsWith(header) || result.text.includes(header)) return result.text;
-    return `${header}\n\n${result.text}`;
-  }
-
   static sessions(list: Pick<Result, "session" | "status">[]): string {
     if (list.length === 0) return "No sessions are open. Open a page to start.";
-    return list.map((item) => `Session ${item.session} is ${item.status}.`).join("\n");
+    return list.map((item) => `session ${item.session} · ${item.status}`).join("\n");
   }
 
   static recipes(list: Pick<Recipe, "name" | "startUrl" | "params">[]): string {
@@ -148,7 +141,7 @@ export class NibbleMcp {
 
   /** Failed or denied work is a tool error. Approval and parked waits stay normal replies. */
   static outcome(result: Result): CallToolResult {
-    const text = NibbleMcp.result(result);
+    const text = result.text;
     if (NibbleMcp.failed(result, text)) return NibbleMcp.error(NibbleMcp.nextStep(text));
     return NibbleMcp.ok(text);
   }
