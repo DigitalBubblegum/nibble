@@ -130,7 +130,9 @@ export class Recorder {
         );
       }
       const named =
-        this.choices.isAnswer(target.role) && action.kind === "click"
+        this.choices.isAnswer(target.role) &&
+        action.kind === "click" &&
+        !this.choices.keepsQuestionLabel(target)
           ? [target.group ?? "", ...target.frames]
           : [target.label, target.group ?? "", ...target.frames];
       if (holdsValue(named)) {

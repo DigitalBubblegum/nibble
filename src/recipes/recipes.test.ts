@@ -1074,6 +1074,11 @@ test("replay clicks both answers when Submit follows two radio questions", async
 const RADIO_A = "A";
 const RADIO_B = "B";
 
+/** Same shape the engine records: the snapshot key, plus the radio options. */
+function recordedRadio(element: PageElement): ElementKey {
+  return Object.assign({}, element.key, { options: element.options ?? [] });
+}
+
 function radioForm(body: string): string {
   return `<!doctype html><html><body><form>${body}<button type="submit">Submit</button></form></body></html>`;
 }
@@ -1122,6 +1127,7 @@ async function withSnapshotRadioPage(
     session: BrowserSession,
     recipes: ReturnType<typeof createRecipes>,
     startUrl: string,
+    dir: string,
   ) => Promise<void>,
 ): Promise<void> {
   const site = await serveHtml(html);
@@ -1130,8 +1136,8 @@ async function withSnapshotRadioPage(
   try {
     pool = await startBrowser(egress, allowLocal);
     const session = await pool.open({ url: site.origin });
-    const { recipes } = await tempRecipes();
-    await run(session, recipes, site.origin);
+    const { dir, recipes } = await tempRecipes();
+    await run(session, recipes, site.origin, dir);
     await session.close();
   } finally {
     await pool?.close();
@@ -1154,7 +1160,7 @@ async function assertGroupedRadioReplay(html: string, groupLabel: string, recipe
     );
 
     const saved = await recipes.save(recipeName, startUrl, [
-      { action: { kind: "click", ref: radio.ref }, target: radio.key },
+      { action: { kind: "click", ref: radio.ref }, target: recordedRadio(radio) },
     ]);
     const names = Object.keys(saved.params);
     assert.equal(names.length, 1);
@@ -1162,7 +1168,7 @@ async function assertGroupedRadioReplay(html: string, groupLabel: string, recipe
     assert.ok(param !== undefined);
     const step = saved.steps[0];
     assert.ok(step !== undefined && step.kind === "click");
-    assert.equal(step.target.label, "");
+    assert.equal(step.target.label, groupLabel);
 
     for (const answer of [RADIO_A, RADIO_B]) {
       await session.perform({ kind: "goto", url: startUrl });
@@ -1234,4 +1240,71 @@ test("replay selects A or B on a radiogroup from a real snapshot", async () => {
     "Personal details",
     "radiogroup-radio",
   );
+});
+
+test("two named radio groups with no fieldset replay both answers", async () => {
+  const html = radioForm(`<label><input type="radio" name="reloc" value="ry" /> RelocYes</label>
+    <label><input type="radio" name="reloc" value="rn" /> RelocNo</label>
+    <label><input type="radio" name="visa" value="vy" /> VisaYes</label>
+    <label><input type="radio" name="visa" value="vn" /> VisaNo</label>`);
+  await withSnapshotRadioPage(html, async (session, recipes, startUrl, dir) => {
+    const radios = session.state().elements.filter((element) => element.key.role === "radio");
+    assert.equal(radios.length, 2);
+    const reloc = radios.find((element) => element.key.label === "reloc");
+    const visa = radios.find((element) => element.key.label === "visa");
+    assert.ok(reloc);
+    assert.ok(visa);
+    assert.equal(reloc.key.group, undefined);
+    assert.equal(visa.key.group, undefined);
+    assert.deepEqual(reloc.options, ["RelocYes", "RelocNo"]);
+    assert.deepEqual(visa.options, ["VisaYes", "VisaNo"]);
+
+    const saved = await recipes.save("named-groups", startUrl, [
+      { action: { kind: "click", ref: reloc.ref }, target: recordedRadio(reloc) },
+      { action: { kind: "click", ref: visa.ref }, target: recordedRadio(visa) },
+    ]);
+    assert.deepEqual(Object.keys(saved.params).sort(), ["reloc", "visa"]);
+    assert.equal(saved.steps.length, 2);
+    const first = saved.steps[0];
+    const second = saved.steps[1];
+    assert.ok(first !== undefined && first.kind === "click");
+    assert.ok(second !== undefined && second.kind === "click");
+    assert.equal(first.target.label, "reloc");
+    assert.equal(second.target.label, "visa");
+
+    const body = await readFile(join(dir, `${saved.name}.json`), "utf8");
+    for (const answer of ["RelocYes", "RelocNo", "VisaYes", "VisaNo"]) {
+      assert.equal(JSON.stringify(saved).includes(answer), false, answer);
+      assert.equal(body.includes(answer), false, answer);
+    }
+
+    await session.perform({ kind: "goto", url: startUrl });
+    const result = await recipes.replay(
+      saved,
+      { reloc: "RelocNo", visa: "VisaYes" },
+      () => session.state(),
+      async (action) => {
+        await session.perform(action);
+      },
+    );
+    assert.deepEqual(result, { ok: true });
+    assert.deepEqual((await checkedRadios(session)).sort(), ["RelocNo", "VisaYes"]);
+  });
+});
+
+test("an unnamed radio click does not store the option label", async () => {
+  const html = radioForm(`<label><input type="radio" value="yes" /> MARKER_UNNAMED_YES</label>
+    <label><input type="radio" value="no" /> MARKER_UNNAMED_NO</label>`);
+  await withSnapshotRadioPage(html, async (session, recipes, startUrl, dir) => {
+    const radio = session.state().elements.find((element) => element.key.label === "MARKER_UNNAMED_YES");
+    assert.ok(radio);
+    assert.deepEqual(radio.options, ["MARKER_UNNAMED_YES"]);
+    const saved = await recipes.save("unnamed-radio", startUrl, [
+      { action: { kind: "click", ref: radio.ref }, target: recordedRadio(radio) },
+    ]);
+    const body = await readFile(join(dir, `${saved.name}.json`), "utf8");
+    assert.equal(JSON.stringify(saved).includes("MARKER_UNNAMED_YES"), false);
+    assert.equal(body.includes("MARKER_UNNAMED_YES"), false);
+    assert.equal(body.includes("MARKER_UNNAMED_NO"), false);
+  });
 });

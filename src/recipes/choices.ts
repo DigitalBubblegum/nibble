@@ -11,15 +11,35 @@ export class RecipeChoices {
     return ANSWER_ROLES.has(role);
   }
 
-  /** Drops the chosen label so the recipe file does not keep the answer. */
-  blank(target: ElementKey): ElementKey {
-    return { ...target, label: "" };
+  /**
+   * A snapshot radio group is labelled with the question or the radio name.
+   * That label is not the chosen answer, so it stays on the recorded key.
+   * An unnamed radio is labelled with its option, and that label is blanked.
+   */
+  keepsQuestionLabel(target: ElementKey): boolean {
+    if (target.role !== "radio") return false;
+    const label = target.label.trim();
+    if (label === "") return false;
+    const group = target.group?.trim() ?? "";
+    if (group !== "" && label === group) return true;
+    const options = this.optionsOf(target);
+    if (options !== undefined) return !options.includes(label);
+    return group === "";
   }
 
-  /** Field name used for the parameter: the group when present, otherwise the role. */
+  /** Drops the chosen label so the recipe file does not keep the answer. */
+  blank(target: ElementKey): ElementKey {
+    const key = this.keyOf(target);
+    if (this.keepsQuestionLabel(target)) return key;
+    return { ...key, label: "" };
+  }
+
+  /** Field name used for the parameter: the group, the radio question, or the role. */
   fieldLabel(target: ElementKey): string {
     const group = target.group?.trim() ?? "";
-    return group === "" ? target.role : group;
+    if (group !== "") return group;
+    if (this.keepsQuestionLabel(target)) return target.label.trim();
+    return target.role;
   }
 
   /**
@@ -43,8 +63,7 @@ export class RecipeChoices {
 
   /**
    * A snapshot radio group is one element whose label is the question and whose
-   * options are the answers. The recorded key has a blank label, so the group is
-   * found by role, group, nth and frames.
+   * options are the answers. Find it by the recorded key, including that label.
    */
   groupedRadio(target: ElementKey, elements: readonly PageElement[]): PageElement | undefined {
     if (target.role !== "radio") return undefined;
@@ -71,6 +90,25 @@ export class RecipeChoices {
       throw new Error("no exact option match. Choose one of the listed options and replay again.");
     }
     return option;
+  }
+
+  private keyOf(target: ElementKey): ElementKey {
+    const key: ElementKey = {
+      role: target.role,
+      label: target.label,
+      nth: target.nth,
+      frames: target.frames,
+    };
+    if (target.group !== undefined) key.group = target.group;
+    return key;
+  }
+
+  /** Snapshot options, when the recorded radio target still carries them. */
+  private optionsOf(target: ElementKey): readonly string[] | undefined {
+    if (!("options" in target)) return undefined;
+    const options = (target as ElementKey & { options?: unknown }).options;
+    if (!Array.isArray(options) || options.some((item) => typeof item !== "string")) return undefined;
+    return options;
   }
 
   private sameRadioGroup(target: ElementKey, element: PageElement): boolean {
