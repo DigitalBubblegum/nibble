@@ -86,13 +86,13 @@ export class NibbleMcp {
         case "open":
           return NibbleMcp.ok(NibbleMcp.result(await this.#bridge.open(input as OpenInput)));
         case "act":
-          return NibbleMcp.ok(NibbleMcp.result(await this.#bridge.act(input as ActInput)));
+          return NibbleMcp.outcome(await this.#bridge.act(input as ActInput));
         case "look":
           return NibbleMcp.ok(NibbleMcp.result(await this.#bridge.look(NibbleMcp.look(input as LookInput))));
         case "finish":
           return NibbleMcp.ok(NibbleMcp.result(await this.#bridge.finish(input as FinishInput)));
         case "replay":
-          return NibbleMcp.ok(NibbleMcp.result(await this.#bridge.replay(input as ReplayInput)));
+          return NibbleMcp.outcome(await this.#bridge.replay(input as ReplayInput));
         case "sessions":
           return NibbleMcp.ok(NibbleMcp.sessions(await this.#bridge.sessions()));
         case "recipes":
@@ -137,6 +137,18 @@ export class NibbleMcp {
 
   static ok(text: string): CallToolResult {
     return { content: [{ type: "text", text }] };
+  }
+
+  /** Failed or denied work is a tool error. Approval and parked waits stay normal replies. */
+  static outcome(result: Result): CallToolResult {
+    const text = NibbleMcp.result(result);
+    if (NibbleMcp.failed(result, text)) return NibbleMcp.error(NibbleMcp.nextStep(text));
+    return NibbleMcp.ok(text);
+  }
+
+  static failed(result: Result, text: string): boolean {
+    if (result.status === "failed") return true;
+    return /The replay stopped|was denied:|\) failed:/.test(text);
   }
 
   static error(text: string): CallToolResult {

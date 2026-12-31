@@ -2,7 +2,7 @@ import type { AgentApi, Client, Result } from "../contracts.ts";
 import { connect } from "../daemon/index.ts";
 
 const LOST =
-  /Lost the connection|daemon is not running|did not start|ECONNREFUSED|ECONNRESET|socket hang up|EPIPE/i;
+  /Lost the connection to the Nibble daemon|The Nibble daemon is not running|The Nibble daemon did not start|The Nibble daemon did not answer/;
 
 /** Talks to the daemon. Reads may reconnect; writes interrupted mid-call are not retried. */
 export class Bridge {

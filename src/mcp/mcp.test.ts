@@ -70,7 +70,7 @@ interface McpHandle {
 async function startClient(env: NodeJS.ProcessEnv): Promise<McpHandle> {
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: ["src/mcp/main.ts"],
+    args: ["src/cli/index.ts", "mcp"],
     env: env as Record<string, string>,
     stderr: "pipe",
   });
@@ -401,7 +401,7 @@ test(
   "Standard output contains only protocol messages, even while the alarm is active",
   { timeout: 60_000 },
   async () => {
-    const child: ChildProcess = spawn(process.execPath, ["src/mcp/main.ts"], {
+    const child: ChildProcess = spawn(process.execPath, ["src/cli/index.ts", "mcp"], {
       env: liveEnv(),
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -564,5 +564,172 @@ test("failures are tool errors that state the next step", { timeout: 30_000 }, a
     assert.match(textOf(failed), /Open the page again|try again|Look/i);
   } finally {
     await mcp.close();
+  }
+});
+
+test("a failed action and a denied action return tool errors", { timeout: 60_000 }, async () => {
+  const mcp = await startClient(liveEnv());
+  try {
+    const opened = await mcp.client.callTool({
+      name: "open",
+      arguments: { url: fixtures.url("job-form"), mode: "act" },
+    });
+    const page = textOf(opened);
+    const session = /Session (s[0-9a-f]{6}) is /.exec(page)?.[1];
+    assert.ok(session, page);
+    const failed = await mcp.client.callTool({
+      name: "act",
+      arguments: { session, actions: [{ kind: "check", ref: refOf(page, "First name"), checked: true }] },
+    });
+    assert.equal(isError(failed), true, textOf(failed));
+    assert.match(textOf(failed), /failed|Check|try again|Look/i);
+  } finally {
+    await mcp.close();
+  }
+
+  const dryHome = await privateDir("nibble-mcp-dry-");
+  const dryRun = await privateDir("nibble-mcp-dry-run-");
+  await mkdir(join(dryHome, ".config", "nibble"), { recursive: true });
+  await writeFile(
+    join(dryHome, ".config", "nibble", "security.json"),
+    JSON.stringify({
+      approval: "yolo",
+      dryRun: true,
+      allowPrivateHosts: [fixtures.host],
+      uploadRoots: [dryHome],
+    }),
+  );
+  const dry = await startClient({
+    ...process.env,
+    HOME: dryHome,
+    NIBBLE_RUNTIME_DIR: dryRun,
+    PLAYWRIGHT_BROWSERS_PATH:
+      process.env["PLAYWRIGHT_BROWSERS_PATH"] ?? join(process.env["HOME"] ?? "", ".cache", "ms-playwright"),
+  });
+  try {
+    const opened = await dry.client.callTool({
+      name: "open",
+      arguments: { url: fixtures.url("job-form"), mode: "act" },
+    });
+    const page = textOf(opened);
+    const session = /Session (s[0-9a-f]{6}) is /.exec(page)?.[1];
+    assert.ok(session, page);
+    const denied = await dry.client.callTool({
+      name: "act",
+      arguments: { session, actions: [{ kind: "click", ref: refOf(page, "Submit application") }] },
+    });
+    assert.equal(isError(denied), true, textOf(denied));
+    assert.match(textOf(denied), /denied|dryRun/i);
+  } finally {
+    await dry.close();
+    const stopper = new DaemonClient({ dir: dryRun, start: false });
+    await stopper.stop().catch(() => undefined);
+    await stopper.close().catch(() => undefined);
+    await rm(dryHome, { recursive: true, force: true });
+    await rm(dryRun, { recursive: true, force: true });
+  }
+});
+
+test("a failed replay returns a tool error that states the next step", { timeout: 60_000 }, async () => {
+  const mcp = await startClient(liveEnv());
+  try {
+    const opened = await mcp.client.callTool({
+      name: "open",
+      arguments: { url: fixtures.url("job-form"), mode: "act" },
+    });
+    const page = textOf(opened);
+    const session = /Session (s[0-9a-f]{6}) is /.exec(page)?.[1];
+    assert.ok(session, page);
+    await mcp.client.callTool({
+      name: "act",
+      arguments: { session, actions: [{ kind: "fill", ref: refOf(page, "First name"), value: "Ada" }] },
+    });
+    await mcp.client.callTool({
+      name: "finish",
+      arguments: { session, success: true, recipe: "probe-recipe" },
+    });
+    const replayed = await mcp.client.callTool({
+      name: "replay",
+      arguments: { recipe: "probe-recipe", params: {} },
+    });
+    assert.equal(isError(replayed), true, textOf(replayed));
+    assert.match(textOf(replayed), /Bad parameters|Expected/i);
+    assert.match(textOf(replayed), /try again|Check the inputs|next step/i);
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("finish, recipes, replay and look options round-trip", { timeout: 60_000 }, async () => {
+  const mcp = await startClient(liveEnv());
+  try {
+    const opened = await mcp.client.callTool({
+      name: "open",
+      arguments: { url: fixtures.url("job-form"), mode: "act" },
+    });
+    const page = textOf(opened);
+    const session = /Session (s[0-9a-f]{6}) is /.exec(page)?.[1];
+    assert.ok(session, page);
+    const options = await mcp.client.callTool({
+      name: "look",
+      arguments: { session, ref: refOf(page, "Country") },
+    });
+    assert.equal(isError(options), false, textOf(options));
+    assert.match(textOf(options), /India|Canada|Japan/);
+    await mcp.client.callTool({
+      name: "act",
+      arguments: { session, actions: [{ kind: "fill", ref: refOf(page, "First name"), value: "Ada" }] },
+    });
+    const finished = await mcp.client.callTool({
+      name: "finish",
+      arguments: { session, success: true, recipe: "mcp-round" },
+    });
+    assert.equal(isError(finished), false, textOf(finished));
+    assert.match(textOf(finished), /mcp-round|Saved recipe/);
+    const listed = await mcp.client.callTool({ name: "recipes", arguments: {} });
+    assert.equal(isError(listed), false, textOf(listed));
+    assert.match(textOf(listed), /mcp-round/);
+    assert.match(textOf(listed), /first_name/);
+    const replayed = await mcp.client.callTool({
+      name: "replay",
+      arguments: { recipe: "mcp-round", params: { first_name: "Replay" } },
+    });
+    const replayText = textOf(replayed);
+    assert.equal(isError(replayed), false, replayText);
+    assert.match(replayText, /The replay finished|Replay/);
+    assert.doesNotMatch(replayText, /Bad parameters/);
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("only a real daemon disconnect is reported as a restart", { timeout: 30_000 }, async () => {
+  const mcp = await startClient(liveEnv());
+  try {
+    const missing = await mcp.client.callTool({
+      name: "replay",
+      arguments: { recipe: "EPIPE", params: {} },
+    });
+    assert.equal(isError(missing), true);
+    assert.match(textOf(missing), /invalid|lowercase|recipe/i);
+    assert.doesNotMatch(textOf(missing), /daemon restarted/i);
+  } finally {
+    await mcp.close();
+  }
+
+  const dir = await privateDir("nibble-mcp-lost-");
+  const daemon = await DroppingDaemon.start(dir);
+  const dropped = await startClient({ ...process.env, NIBBLE_RUNTIME_DIR: dir });
+  try {
+    daemon.dropOn = { ns: "agent", op: "act" };
+    const write = await dropped.client.callTool({
+      name: "act",
+      arguments: { session: "sabc123", actions: [{ kind: "click", ref: "e1" }] },
+    });
+    assert.equal(isError(write), true);
+    assert.match(textOf(write), /daemon restarted|not retried/i);
+  } finally {
+    await dropped.close();
+    await daemon.close();
   }
 });
