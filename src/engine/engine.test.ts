@@ -22,7 +22,7 @@ import type {
 import { createActionLog, loadPolicy } from "../policy/index.ts";
 import { createRecipes } from "../recipes/index.ts";
 import { render, renderDiff } from "../snapshot/index.ts";
-import { Engine, type EngineDeps, type EngineOptions } from "./engine.ts";
+import { Engine, EngineError, type EngineDeps, type EngineOptions } from "./engine.ts";
 
 // ---------- Fakes: a small web, browser and handoff ----------
 
@@ -786,7 +786,14 @@ test("idle sessions close after 30 minutes; parked ones, blocked or waiting for 
     ]);
     await assert.rejects(s.engine.look({ session: idle.id }), /is not open/);
     assert.equal(s.engine.openSessions, 2);
-    s.clock.now += 24 * 60 * 60_000;
+    // One millisecond before 24 hours since they were last used, both are still open.
+    s.clock.now += 24 * 60 * 60_000 - 30 * 60_000 - 1;
+    await s.engine.sweep();
+    assert.deepEqual(await s.engine.sessions(), [
+      { session: parked.session, status: "blocked" },
+      { session: waiting.id, status: "needs-approval" },
+    ]);
+    s.clock.now += 1;
     await s.engine.sweep();
     assert.deepEqual(await s.engine.sessions(), []);
     assert.ok(s.handoff.stops >= 1);
@@ -1385,6 +1392,114 @@ test("resume results carry the session header on both return paths", async () =>
     const parked = await s.engine.resume({ session: still.session });
     assert.equal(parked.status, "blocked");
     assertHeader(parked);
+  } finally {
+    await cleanup(s);
+  }
+});
+
+/** Engine dependencies over the setup's fakes, with some replaced. */
+function depsFor(s: Setup, replaced: Partial<EngineDeps>): EngineDeps {
+  return {
+    policy: () => loadPolicy(join(s.dir, "security.json")),
+    log: createActionLog(s.logFile),
+    egress: () => Promise.resolve({} as Egress),
+    read: () => Promise.resolve({ ok: false, reason: "unused" }),
+    browser: new FakePool(s.web),
+    handoff: s.handoff,
+    vault: { load: () => Promise.reject(new Error("unused")), save: () => Promise.resolve() },
+    recipes: createRecipes(s.recipesDir),
+    render,
+    renderDiff,
+    close: () => Promise.resolve(),
+    ...replaced,
+  };
+}
+
+/** Passes when the error is an engine error whose message matches. */
+function engineError(pattern: RegExp): (error: unknown) => boolean {
+  return (error) => {
+    assert.ok(error instanceof EngineError, `not an engine error: ${String(error)}`);
+    assert.match(error.message, pattern);
+    return true;
+  };
+}
+
+test("a rules load failure is reported like other errors", async () => {
+  const s = await setup();
+  try {
+    const empty = new Engine(depsFor(s, { policy: () => Promise.reject(new Error("")) }));
+    await assert.rejects(
+      empty.open({ url: `${site}/form`, mode: "act" }),
+      engineError(/^Could not load the security rules/),
+    );
+    await assert.rejects(
+      empty.login({ profile: "work", url: `${site}/login` }),
+      engineError(/^Could not load the security rules/),
+    );
+    await assert.rejects(
+      empty.replay({ recipe: "missing", params: {} }),
+      engineError(/^Recipe missing was not found/),
+    );
+    await empty.close();
+    const malformed = new Engine(
+      depsFor(s, { policy: () => Promise.reject(new Error("Security rules are malformed JSON.")) }),
+    );
+    await assert.rejects(
+      malformed.open({ url: `${site}/form`, mode: "act" }),
+      engineError(/^Security rules are malformed JSON\.$/),
+    );
+    await malformed.close();
+    assert.equal(s.web.opened.length, 0);
+  } finally {
+    await cleanup(s);
+  }
+});
+
+test("a recipe load failure is reported like other errors, with typed values hidden", async () => {
+  const s = await setup();
+  try {
+    const recipes = createRecipes(s.recipesDir);
+    const reasons = [new Error(`Could not read the file near ${MARKER}.`), new Error("")];
+    for (const reason of reasons) {
+      const engine = new Engine(depsFor(s, { recipes: { ...recipes, load: () => Promise.reject(reason) } }));
+      await assert.rejects(
+        engine.replay({ recipe: "form", params: { name: MARKER, tags: [MARKER], agree: true } }),
+        (error: unknown) => {
+          assert.ok(error instanceof EngineError);
+          assert.doesNotMatch(error.message, new RegExp(MARKER));
+          assert.match(
+            error.message,
+            reason.message !== "" ? /Could not read the file near ••••\./ : /^Could not load the recipe/,
+          );
+          return true;
+        },
+      );
+      await engine.close();
+    }
+  } finally {
+    await cleanup(s);
+  }
+});
+
+test("a login save failure is reported like other errors and the window still closes", async () => {
+  const s = await setup();
+  try {
+    const reasons = [new Error(""), new Error("The vault is locked.")];
+    for (const reason of reasons) {
+      const engine = new Engine(
+        depsFor(s, {
+          vault: { load: () => Promise.reject(new Error("unused")), save: () => Promise.reject(reason) },
+        }),
+      );
+      await engine.login({ profile: "work", url: `${site}/login` });
+      await assert.rejects(
+        engine.loginDone({ profile: "work" }),
+        engineError(reason.message === "" ? /^Could not save the login for work/ : /^The vault is locked\.$/),
+      );
+      assert.equal(s.web.sessions.at(-1)?.closed, true);
+      assert.equal(engine.openSessions, 0);
+      await engine.close();
+    }
   } finally {
     await cleanup(s);
   }
