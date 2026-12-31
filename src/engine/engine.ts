@@ -27,6 +27,7 @@ import type {
   Tier,
   Vault,
 } from "../contracts.ts";
+import { ResultHeader } from "./header.ts";
 import { describe, hostOf, logUrl, REOPENED, scrub, siteOf, valuesOf } from "./text.ts";
 
 /** Everything the engine uses. Started lazily where starting costs something. */
@@ -172,7 +173,11 @@ export class Engine implements AgentApi, OwnerApi {
   async act(input: { session: string; actions: Action[] }): Promise<Result> {
     const session = this.#get(input.session);
     if (!Array.isArray(input.actions) || input.actions.length === 0) {
-      throw new EngineError("Pass a list of one or more actions.");
+      throw ResultHeader.wrap(
+        session.id,
+        session.status,
+        new EngineError("Pass a list of one or more actions."),
+      );
     }
     const actions = input.actions;
     return this.#locked(session, async () => {
@@ -250,9 +255,9 @@ export class Engine implements AgentApi, OwnerApi {
       } finally {
         await this.#log(session, { event: "finish", ok: input.success });
         await this.#close(session);
+        session.status = "finished";
       }
-      session.status = "finished";
-      return { session: session.id, status: "finished", text };
+      return this.#result(session, text);
     });
   }
 
@@ -310,7 +315,9 @@ export class Engine implements AgentApi, OwnerApi {
 
   async decide(input: { session: string; approve: boolean }): Promise<Result> {
     const session = this.#get(input.session);
-    if (typeof input.approve !== "boolean") throw new EngineError("approve must be true or false.");
+    if (typeof input.approve !== "boolean") {
+      throw ResultHeader.wrap(session.id, session.status, new EngineError("approve must be true or false."));
+    }
     return this.#locked(session, async () => {
       const hold = session.hold;
       if (session.status !== "needs-approval" || hold === undefined) {
@@ -330,7 +337,7 @@ export class Engine implements AgentApi, OwnerApi {
         if (input.approve) return hold.start();
         await this.#close(session);
         session.status = "finished";
-        return { session: session.id, status: "finished", text: "Denied. The page was not opened." };
+        return this.#result(session, "Denied. The page was not opened.");
       }
 
       const browser = this.#browser(session);
@@ -420,20 +427,15 @@ export class Engine implements AgentApi, OwnerApi {
       await this.#log(session, { event: "handoff", ok: true, detail: "resumed" });
       // Without a take-over the same page may still be blocked: check before handing it back.
       if (old === session.browser && (await this.#detect(session))) {
-        return {
-          session: session.id,
-          status: session.status,
-          text: `${this.#deps.render(state, { tier: "browser", budget: this.#budget })}\n\n${this.#blockedText(session)}`,
-        };
+        return this.#headed(
+          session,
+          `${this.#deps.render(state, { tier: "browser", budget: this.#budget })}\n\n${this.#blockedText(session)}`,
+        );
       }
       const notice = session.notice;
       const page = this.#deps.render(state, { tier: "browser", budget: this.#budget });
-      // The agent hears about the reopened page too, in its next result.
-      return {
-        session: session.id,
-        status: session.status,
-        text: notice === undefined ? page : `${page}\n\n${notice}`,
-      };
+      // The agent hears about the reopened page too, in its next result. Leave the notice for that result.
+      return this.#headed(session, notice === undefined ? page : `${page}\n\n${notice}`);
     });
   }
 
@@ -539,6 +541,7 @@ export class Engine implements AgentApi, OwnerApi {
     } catch (error) {
       await this.#log(session, { event: "open", ok: false, detail: "open failed" });
       await this.#close(session);
+      session.status = "failed";
       throw this.#failure(session, error, "Could not open the page. Check the URL and try again.");
     }
     const browser = this.#browser(session);
@@ -848,13 +851,22 @@ export class Engine implements AgentApi, OwnerApi {
   }
 
   #result(session: Session, text: string): Result {
-    session.lastUsed = this.#now();
     const notice = session.notice;
     if (notice !== undefined && session.status === "ready") {
       session.notice = undefined;
-      return { session: session.id, status: session.status, text: `${text}\n\n${notice}` };
+      return this.#headed(session, `${text}\n\n${notice}`);
     }
-    return { session: session.id, status: session.status, text };
+    return this.#headed(session, text);
+  }
+
+  /** One Result, with the session header built in one place. */
+  #headed(session: Session, text: string): Result {
+    session.lastUsed = this.#now();
+    return {
+      session: session.id,
+      status: session.status,
+      text: ResultHeader.apply(session.id, session.status, text),
+    };
   }
 
   #statusLine(session: Session): string {
@@ -904,7 +916,14 @@ export class Engine implements AgentApi, OwnerApi {
 
   /** One operation at a time per session; sessions are independent. */
   #locked<T>(session: Session, operation: () => Promise<T>): Promise<T> {
-    const result = session.queue.then(operation);
+    const result = session.queue.then(async () => {
+      try {
+        return await operation();
+      } catch (error) {
+        // Read status now: close, finish or approval may have changed it during the call.
+        throw ResultHeader.wrap(session.id, session.status, error);
+      }
+    });
     session.queue = result.then(
       () => undefined,
       () => undefined,

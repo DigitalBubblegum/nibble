@@ -404,7 +404,7 @@ test("denying leaves the form unsubmitted", async () => {
     await s.engine.act({ session: id, actions: [...fills(text), submit(text)] });
     const denied = await s.engine.decide({ session: id, approve: false });
     assert.equal(denied.status, "ready");
-    assert.match(denied.text, /^Denied\. Nothing ran/);
+    assert.match(denied.text, /^session .+ · ready\nDenied\. Nothing ran/);
     assert.equal(s.web.submissions.length, 0);
     await assert.rejects(s.engine.decide({ session: id, approve: true }), /not waiting for approval/);
     assert.equal(s.web.submissions.length, 0);
@@ -987,7 +987,7 @@ test("finish with success saves nothing when no action ran, and always closes th
   try {
     const { id } = await openForm(s);
     const finished = await s.engine.finish({ session: id, success: true });
-    assert.equal(finished.text, "Closed the session.");
+    assert.equal(finished.text, `session ${id} · finished\nClosed the session.`);
     assert.equal(s.web.sessions.at(-1)?.closed, true);
     await assert.rejects(s.engine.look({ session: id }), /is not open/);
   } finally {
@@ -1100,6 +1100,291 @@ test("finish logs and closes the session even when saving the recipe fails", asy
     assert.equal(s.web.sessions.at(-1)?.closed, true);
     await assert.rejects(engine.look({ session: opened.session }), /is not open/);
     await engine.close();
+  } finally {
+    await cleanup(s);
+  }
+});
+
+function firstLine(text: string): string {
+  return text.split("\n")[0] ?? "";
+}
+
+function assertHeader(result: { session: string; status: string; text: string }): void {
+  assert.equal(firstLine(result.text), `session ${result.session} · ${result.status}`);
+  assert.equal(result.text.split("\n").filter((line) => line.startsWith("session ")).length, 1);
+}
+
+test("open, act, held and finish results each carry the session header with the right status", async () => {
+  const s = await setup();
+  try {
+    const opened = await s.engine.open({ url: `${site}/form`, mode: "act" });
+    assert.equal(opened.status, "ready");
+    assertHeader(opened);
+
+    const acted = await s.engine.act({ session: opened.session, actions: fills(opened.text) });
+    assert.equal(acted.status, "ready");
+    assertHeader(acted);
+
+    const held = await s.engine.act({ session: opened.session, actions: [submit(opened.text)] });
+    assert.equal(held.status, "needs-approval");
+    assertHeader(held);
+
+    const finished = await s.engine.finish({ session: opened.session, success: false });
+    assert.equal(finished.status, "finished");
+    assertHeader(finished);
+  } finally {
+    await cleanup(s);
+  }
+});
+
+test("a blocked or parked session shows its status in the header", async () => {
+  const s = await setup();
+  try {
+    const blocked = await s.engine.open({ url: `${site}/blocked`, mode: "act" });
+    assert.equal(blocked.status, "blocked");
+    assertHeader(blocked);
+
+    const { id, text } = await openForm(s);
+    const held = await s.engine.act({ session: id, actions: [submit(text)] });
+    assert.equal(held.status, "needs-approval");
+    assertHeader(held);
+    const looked = await s.engine.look({ session: id });
+    assert.equal(looked.status, "needs-approval");
+    assertHeader(looked);
+  } finally {
+    await cleanup(s);
+  }
+});
+
+test("errors keep the header when a session exists", async () => {
+  const s = await setup();
+  try {
+    const { id, text } = await openForm(s);
+    await s.engine.act({ session: id, actions: [submit(text)] });
+    await assert.rejects(s.engine.act({ session: id, actions: fills(text) }), (error: Error) => {
+      assert.equal(firstLine(error.message), `session ${id} · needs-approval`);
+      assert.match(error.message, /waiting for the owner to approve/);
+      return true;
+    });
+    await s.engine.decide({ session: id, approve: false });
+
+    const blocked = await s.engine.open({ url: `${site}/blocked`, mode: "act" });
+    await assert.rejects(
+      s.engine.act({ session: blocked.session, actions: [{ kind: "goto", url: `${site}/form` }] }),
+      (error: Error) => {
+        assert.equal(firstLine(error.message), `session ${blocked.session} · blocked`);
+        assert.match(error.message, /parked/);
+        return true;
+      },
+    );
+
+    const { id: readyId } = await openForm(s);
+    await assert.rejects(s.engine.act({ session: readyId, actions: [] }), (error: Error) => {
+      assert.equal(firstLine(error.message), `session ${readyId} · ready`);
+      assert.match(error.message, /Pass a list of one or more actions/);
+      return true;
+    });
+    await assert.rejects(
+      s.engine.decide({ session: readyId, approve: "yes" as unknown as boolean }),
+      (error: Error) => {
+        assert.equal(firstLine(error.message), `session ${readyId} · ready`);
+        assert.match(error.message, /approve must be true or false/);
+        return true;
+      },
+    );
+  } finally {
+    await cleanup(s);
+  }
+});
+
+test("errors with no session leave out the header", async () => {
+  const s = await setup({ denyDomains: ["shop.test"] });
+  try {
+    await assert.rejects(s.engine.open({ url: `${site}/form`, mode: "act" }), (error: Error) => {
+      assert.doesNotMatch(error.message, /^session /);
+      assert.match(error.message, /Cannot open this URL/);
+      return true;
+    });
+    await assert.rejects(s.engine.look({ session: "sffffff" }), (error: Error) => {
+      assert.doesNotMatch(error.message, /^session /);
+      assert.match(error.message, /is not open/);
+      return true;
+    });
+  } finally {
+    await cleanup(s);
+  }
+});
+
+test("the header has no typed or secret values", async () => {
+  const s = await setup();
+  try {
+    const opened = await s.engine.open({
+      url: `${site}/form?token=${MARKER}`,
+      mode: "act",
+    });
+    assertHeader(opened);
+    assert.doesNotMatch(firstLine(opened.text), new RegExp(MARKER));
+    assert.doesNotMatch(firstLine(opened.text), /https?:\/\//);
+    assert.doesNotMatch(firstLine(opened.text), /\?/);
+
+    const acted = await s.engine.act({
+      session: opened.session,
+      actions: fills(opened.text, MARKER, `${MARKER}@example.test`),
+    });
+    assertHeader(acted);
+    assert.doesNotMatch(firstLine(acted.text), new RegExp(MARKER));
+
+    const held = await s.engine.act({
+      session: opened.session,
+      actions: [submit(opened.text)],
+    });
+    assertHeader(held);
+    assert.doesNotMatch(firstLine(held.text), new RegExp(MARKER));
+
+    await assert.rejects(
+      s.engine.act({
+        session: opened.session,
+        actions: [{ kind: "fill", ref: refOf(opened.text, "Name"), value: MARKER }],
+      }),
+      (error: Error) => {
+        assert.equal(firstLine(error.message), `session ${opened.session} · needs-approval`);
+        assert.doesNotMatch(firstLine(error.message), new RegExp(MARKER));
+        return true;
+      },
+    );
+  } finally {
+    await cleanup(s);
+  }
+});
+
+test("an error after close reports the session's real status, not ready", async () => {
+  const s = await setup();
+  try {
+    const engine = new Engine({
+      policy: () => loadPolicy(join(s.dir, "security.json")),
+      log: createActionLog(s.logFile),
+      egress: () => Promise.resolve({} as Egress),
+      read: () => Promise.resolve({ ok: false, reason: "unused" }),
+      browser: {
+        open: () => Promise.reject(new Error("Browser unavailable.")),
+        close: () => Promise.resolve(),
+      },
+      handoff: s.handoff,
+      vault: { load: () => Promise.resolve({ cookies: [], origins: [] }), save: () => Promise.resolve() },
+      recipes: createRecipes(s.recipesDir),
+      render,
+      renderDiff,
+      close: () => Promise.resolve(),
+    });
+    await assert.rejects(engine.open({ url: `${site}/form`, mode: "act" }), (error: Error) => {
+      assert.match(firstLine(error.message), /^session s[0-9a-f]{6} · failed$/);
+      assert.doesNotMatch(firstLine(error.message), /· ready/);
+      assert.match(error.message, /Browser unavailable/);
+      return true;
+    });
+    assert.deepEqual(await engine.sessions(), []);
+    await engine.close();
+  } finally {
+    await cleanup(s);
+  }
+
+  const save = await setup({ approval: "yolo" });
+  try {
+    const engine = new Engine({
+      policy: () => loadPolicy(join(save.dir, "security.json")),
+      log: createActionLog(save.logFile),
+      egress: () => Promise.resolve({} as Egress),
+      read: () => Promise.resolve({ ok: false, reason: "unused" }),
+      browser: new FakePool(save.web),
+      handoff: save.handoff,
+      vault: { load: () => Promise.reject(new Error("unused")), save: () => Promise.resolve() },
+      recipes: {
+        ...createRecipes(save.recipesDir),
+        save: () => Promise.reject(new Error("Disk full.")),
+      },
+      render,
+      renderDiff,
+      close: () => Promise.resolve(),
+    });
+    const opened = await engine.open({ url: `${site}/form`, mode: "act" });
+    await engine.act({ session: opened.session, actions: fills(opened.text) });
+    await assert.rejects(engine.finish({ session: opened.session, success: true }), (error: Error) => {
+      assert.equal(firstLine(error.message), `session ${opened.session} · finished`);
+      assert.doesNotMatch(firstLine(error.message), /· ready/);
+      assert.match(error.message, /Disk full/);
+      return true;
+    });
+    assert.deepEqual(await engine.sessions(), []);
+    await engine.close();
+  } finally {
+    await cleanup(save);
+  }
+
+  const held = await setup({ approval: "everything" });
+  try {
+    const engine = new Engine({
+      policy: () => loadPolicy(join(held.dir, "security.json")),
+      log: createActionLog(held.logFile),
+      egress: () => Promise.resolve({} as Egress),
+      read: () => Promise.resolve({ ok: false, reason: "unused" }),
+      browser: {
+        open: () => Promise.reject(new Error("Browser unavailable.")),
+        close: () => Promise.resolve(),
+      },
+      handoff: held.handoff,
+      vault: { load: () => Promise.resolve({ cookies: [], origins: [] }), save: () => Promise.resolve() },
+      recipes: createRecipes(held.recipesDir),
+      render,
+      renderDiff,
+      close: () => Promise.resolve(),
+    });
+    const opening = await engine.open({ url: `${site}/form`, mode: "act" });
+    assert.equal(opening.status, "needs-approval");
+    await assert.rejects(engine.decide({ session: opening.session, approve: true }), (error: Error) => {
+      assert.equal(firstLine(error.message), `session ${opening.session} · failed`);
+      assert.doesNotMatch(firstLine(error.message), /· ready|· needs-approval/);
+      assert.match(error.message, /Browser unavailable/);
+      return true;
+    });
+    assert.deepEqual(await engine.sessions(), []);
+    await engine.close();
+  } finally {
+    await cleanup(held);
+  }
+});
+
+test("an error after a mid-call status change reports the status at throw time", async () => {
+  const s = await setup();
+  try {
+    const { id, text } = await openForm(s);
+    await s.engine.act({ session: id, actions: [submit(text)] });
+    const page = s.web.sessions.at(-1);
+    assert.ok(page);
+    page.refresh = () => Promise.reject(new Error("Could not read the page again."));
+    await assert.rejects(s.engine.decide({ session: id, approve: true }), (error: Error) => {
+      assert.equal(firstLine(error.message), `session ${id} · ready`);
+      assert.doesNotMatch(firstLine(error.message), /· needs-approval/);
+      assert.match(error.message, /Could not read the page again/);
+      return true;
+    });
+  } finally {
+    await cleanup(s);
+  }
+});
+
+test("resume results carry the session header on both return paths", async () => {
+  const s = await setup();
+  try {
+    const blocked = await s.engine.open({ url: `${site}/blocked`, mode: "act" });
+    await s.engine.takeOver({ session: blocked.session });
+    const resumed = await s.engine.resume({ session: blocked.session });
+    assert.equal(resumed.status, "ready");
+    assertHeader(resumed);
+
+    const still = await s.engine.open({ url: `${site}/blocked`, mode: "act" });
+    const parked = await s.engine.resume({ session: still.session });
+    assert.equal(parked.status, "blocked");
+    assertHeader(parked);
   } finally {
     await cleanup(s);
   }
