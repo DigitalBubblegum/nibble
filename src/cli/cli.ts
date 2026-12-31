@@ -23,6 +23,9 @@ export interface CliIo {
 
 class UsageError extends Error {}
 
+/** A session waiting for the owner, as `pending` lists it. */
+type Waiting = { session: string; status: "needs-approval" | "blocked"; summary: string };
+
 const COMMANDS = [
   "open",
   "act",
@@ -323,12 +326,28 @@ export class Cli {
     approve: boolean,
   ): Promise<number> {
     const session = Cli.need(parsed.positionals[0], "Pass the session to decide.");
-    if (approve) await Cli.showApproval(io, client, session);
+    if (approve) {
+      const item = await Cli.showApproval(io, client, session);
+      io.stdout.write("Approve? [y/N] ");
+      const answer = (await io.readLine()).trim().toLowerCase();
+      if (answer !== "y" && answer !== "yes") {
+        io.stdout.write("Not approved. The session is still waiting.\n");
+        return 3;
+      }
+      if (item !== undefined && !(await Cli.stillWaiting(client, session, item.status, item.summary))) {
+        io.stderr.write("That session is no longer waiting.\n");
+        return 1;
+      }
+    }
     const result = await client.owner.decide({ session, approve });
     return Cli.printResult(io, parsed.json, result);
   }
 
-  private static async showApproval(io: CliIo, client: CliClient, session: string): Promise<void> {
+  private static async showApproval(
+    io: CliIo,
+    client: CliClient,
+    session: string,
+  ): Promise<Waiting | undefined> {
     const pending = await client.owner.pending();
     const item = pending.find((entry) => entry.session === session);
     const parts: string[] = [];
@@ -350,6 +369,7 @@ export class Cli {
     }
     const action = item?.summary ?? "a held action";
     io.stdout.write(Text.plain(`Site and form for ${session}:\n${parts.join("\n")}\nAction: ${action}\n`));
+    return item;
   }
 
   private static async login(
@@ -370,13 +390,14 @@ export class Cli {
     const client = await io.connect();
     io.stdin.setRawMode?.(true);
     io.stdout.write("Watching. n next, a approve, d deny, t take over, q quit.\n");
-    let current: { session: string; status: "needs-approval" | "blocked"; summary: string } | undefined;
+    let current: Waiting | undefined;
     let selected = 0;
-    let waiting: { session: string; status: "needs-approval" | "blocked"; summary: string }[] = [];
+    let waiting: Waiting[] = [];
     let code = 0;
-    const choose = (
-      list: { session: string; status: "needs-approval" | "blocked"; summary: string }[],
-    ): void => {
+    let shownKey = "";
+    let detailsKey = "";
+    const keyOf = (item: Waiting): string => JSON.stringify([item.session, item.status, item.summary]);
+    const choose = (list: Waiting[]): void => {
       waiting = list;
       if (list.length === 0) {
         current = undefined;
@@ -387,8 +408,16 @@ export class Cli {
       selected = kept === -1 ? Math.min(selected, list.length - 1) : kept;
       current = list[selected];
     };
-    const show = async (): Promise<void> => {
+    const details = async (item: Waiting): Promise<void> => {
+      await Cli.showApproval(io, client, item.session);
+      detailsKey = keyOf(item);
+    };
+    /** Prints the list only when it or the selection changed, unless forced. */
+    const show = async (force = false): Promise<void> => {
       choose(await client.owner.pending());
+      const key = JSON.stringify([waiting, selected]);
+      if (!force && key === shownKey) return;
+      shownKey = key;
       if (json) io.stdout.write(`${JSON.stringify(waiting)}\n`);
       else if (waiting.length === 0) io.stdout.write("No sessions waiting.\n");
       else {
@@ -405,61 +434,101 @@ export class Cli {
           );
         }
       }
+      // Show the form as soon as a session waiting for approval is selected, so `a` stays one key.
+      if (current?.status === "needs-approval" && keyOf(current) !== detailsKey) await details(current);
+    };
+    // Polls and key presses run one at a time, so the screen and the selection stay consistent.
+    let lock: Promise<unknown> = Promise.resolve();
+    const serial = <T>(work: () => Promise<T>): Promise<T> => {
+      const next = lock.then(work);
+      lock = next.catch(() => undefined);
+      return next;
+    };
+    let failure: Error | undefined;
+    let stop: () => void = () => undefined;
+    const stopped = new Promise<"stop">((resolve) => {
+      stop = () => {
+        resolve("stop");
+      };
+    });
+    const handle = async (key: string): Promise<boolean> => {
+      if (key === "q" || key === "\u0003") return true;
+      if (key === "n" && waiting.length > 0) {
+        selected = (selected + 1) % waiting.length;
+        current = waiting[selected];
+        await show(true);
+        return false;
+      }
+      if (current === undefined) return false;
+      const item = current;
+      const session = item.session;
+      if (key === "a" && item.status === "needs-approval") {
+        if (keyOf(item) !== detailsKey) {
+          await details(item);
+          io.stdout.write("Press a again to approve.\n");
+          return false;
+        }
+        if (!(await Cli.stillWaiting(client, session, item.status, item.summary))) {
+          io.stdout.write("That session is no longer waiting.\n");
+          await show(true);
+          return false;
+        }
+        const result = await client.owner.decide({ session, approve: true });
+        code = Cli.printResult(io, json, result);
+        await show(true);
+      } else if (key === "d" && item.status === "needs-approval") {
+        if (!(await Cli.stillWaiting(client, session, item.status, item.summary))) {
+          io.stdout.write("That session is no longer waiting.\n");
+          await show(true);
+          return false;
+        }
+        const result = await client.owner.decide({ session, approve: false });
+        code = Cli.printResult(io, json, result);
+        await show(true);
+      } else if (key === "t" && item.status === "blocked") {
+        if (!(await Cli.stillWaiting(client, session, item.status, item.summary))) {
+          io.stdout.write("That session is no longer waiting.\n");
+          await show(true);
+          return false;
+        }
+        await client.owner.takeOver({ session });
+        io.stdout.write(Text.plain(`Took over ${session}.\n`));
+        await show(true);
+      }
+      return false;
     };
     try {
-      await show();
+      await show(true);
+      let polling = false;
       const timer = setInterval(() => {
-        void show();
+        if (polling) return;
+        polling = true;
+        serial(() => show())
+          .catch((error: unknown) => {
+            failure =
+              error instanceof Error ? error : new Error("Watching stopped: the daemon did not answer.");
+            stop();
+          })
+          .finally(() => {
+            polling = false;
+          });
       }, 500);
+      const keys = io.stdin[Symbol.asyncIterator]();
       try {
-        for await (const chunk of io.stdin) {
-          const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+        reading: for (;;) {
+          const next = await Promise.race([keys.next(), stopped]);
+          if (next === "stop" || next.done === true) break;
+          const chunk: string | Buffer = next.value;
+          const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
           for (const key of text) {
-            if (key === "q" || key === "\u0003") return code;
-            if (key === "n" && waiting.length > 0) {
-              selected = (selected + 1) % waiting.length;
-              current = waiting[selected];
-              await show();
-              continue;
-            }
-            if (current === undefined) continue;
-            const session = current.session;
-            const status = current.status;
-            const summary = current.summary;
-            if (key === "a" && status === "needs-approval") {
-              await Cli.showApproval(io, client, session);
-              if (!(await Cli.stillWaiting(client, session, status, summary))) {
-                io.stdout.write("That session is no longer waiting.\n");
-                await show();
-                continue;
-              }
-              const result = await client.owner.decide({ session, approve: true });
-              code = Cli.printResult(io, json, result);
-              await show();
-            } else if (key === "d" && status === "needs-approval") {
-              if (!(await Cli.stillWaiting(client, session, status, summary))) {
-                io.stdout.write("That session is no longer waiting.\n");
-                await show();
-                continue;
-              }
-              const result = await client.owner.decide({ session, approve: false });
-              code = Cli.printResult(io, json, result);
-              await show();
-            } else if (key === "t" && status === "blocked") {
-              if (!(await Cli.stillWaiting(client, session, status, summary))) {
-                io.stdout.write("That session is no longer waiting.\n");
-                await show();
-                continue;
-              }
-              await client.owner.takeOver({ session });
-              io.stdout.write(Text.plain(`Took over ${session}.\n`));
-              await show();
-            }
+            if (await serial(() => handle(key))) break reading;
           }
         }
       } finally {
         clearInterval(timer);
+        void keys.return?.().catch(() => undefined);
       }
+      if (failure !== undefined) throw failure;
       return code;
     } finally {
       io.stdin.setRawMode?.(false);
@@ -646,14 +715,15 @@ export class Text {
     return -1;
   }
 
-  /** End of OSC/DCS/SOS/PM/APC, or -1 when BEL or ESC \ never arrives. */
+  /** End of OSC/DCS/SOS/PM/APC on the same line, or -1 when BEL or ESC \ never arrives first. */
   private static stringEnd(text: string, start: number, bel: boolean): number {
     let index = start;
     while (index < text.length) {
       const code = text.charCodeAt(index);
       if (bel && code === 7) return index + 1;
       if (code === 27 && text.charCodeAt(index + 1) === 92) return index + 2;
-      if (code === 27) return -1;
+      // A newline or any other control ends the search, so a string can never swallow later lines.
+      if (code < 32) return -1;
       index += 1;
     }
     return -1;

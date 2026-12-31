@@ -4,13 +4,13 @@ import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Action, AgentApi, OwnerApi, ParamValue, Recipe, Result, SessionStatus } from "../contracts.ts";
 import { DaemonClient, startDaemon, type Service } from "../daemon/index.ts";
 import { startFixtureServer } from "../../test/support/fixture-server.ts";
-import { Cli, type CliClient, type CliIo } from "./cli.ts";
+import { Cli, Text, type CliClient, type CliIo } from "./cli.ts";
 
 const COMMANDS = [
   "open",
@@ -419,8 +419,9 @@ test("approve shows the site, the action and the form values first", async () =>
   fake.pendingList = [{ session: "s000001", status: "needs-approval", summary: "click Submit application" }];
   fake.lookText = '# Apply\nhttp://fixture.test/job-form · browser\ne1 text "First name" = Ada';
   fake.result = { session: "s000001", status: "ready", text: "Approved." };
-  const { code, stdout } = await run(["approve", "s000001"], fake, { tty: true });
+  const { code, stdout } = await run(["approve", "s000001"], fake, { tty: true, stdin: "y\n" });
   assert.equal(code, 0);
+  assert.match(stdout, /Approve\? \[y\/N\]/);
   assert.match(stdout, /fixture\.test/);
   assert.match(stdout, /Submit application/);
   assert.match(stdout, /Ada/);
@@ -438,7 +439,7 @@ test("a long form shows all fields on the approval screen", async () => {
     e7: 'e8 text "Last field" = Bea\ne9 password "Password" = ••••',
   };
   fake.result = { session: "s000001", status: "ready", text: "Approved." };
-  const { code, stdout } = await run(["approve", "s000001"], fake, { tty: true });
+  const { code, stdout } = await run(["approve", "s000001"], fake, { tty: true, stdin: "y\n" });
   assert.equal(code, 0);
   assert.match(stdout, /Ada/);
   assert.match(stdout, /Last field/);
@@ -449,6 +450,40 @@ test("a long form shows all fields on the approval screen", async () => {
   const decideAt = fake.calls.findIndex((call) => call.op === "decide");
   const lastLook = fake.calls.findLastIndex((call) => call.op === "look");
   assert.ok(lastLook !== -1 && decideAt !== -1 && lastLook < decideAt);
+});
+
+test("approve waits for y after showing the form, and anything else leaves the session waiting", async () => {
+  for (const answer of ["n\n", "\n", ""]) {
+    const fake = new FakeClient();
+    fake.pendingList = [
+      { session: "s000001", status: "needs-approval", summary: "click Submit application" },
+    ];
+    const { code, stdout } = await run(["approve", "s000001"], fake, { tty: true, stdin: answer });
+    assert.equal(code, 3, JSON.stringify(answer));
+    assert.match(stdout, /Ada/);
+    assert.match(stdout, /still waiting/);
+    assert.equal(
+      fake.calls.some((call) => call.op === "decide"),
+      false,
+    );
+  }
+});
+
+test("approve does not approve when the held action changed while the owner was reading", async () => {
+  const fake = new FakeClient();
+  fake.pendingList = [{ session: "s000001", status: "needs-approval", summary: "click Submit application" }];
+  const io = ioFor(fake, { tty: true });
+  io.readLine = () => {
+    fake.pendingList = [{ session: "s000001", status: "needs-approval", summary: "click Delete account" }];
+    return Promise.resolve("y");
+  };
+  const code = await Cli.run(["approve", "s000001"], io);
+  assert.equal(code, 1);
+  assert.match(io.err.text(), /no longer waiting/);
+  assert.equal(
+    fake.calls.some((call) => call.op === "decide"),
+    false,
+  );
 });
 
 test("deny, takeover, resume, login and stop call the owner API", async () => {
@@ -572,6 +607,130 @@ test("watch: act on the session that was shown", async () => {
     ),
     false,
   );
+});
+
+function liveKeys(io: CliIo): PassThrough & { isTTY?: boolean; rawModes: boolean[] } {
+  const keys = new PassThrough() as PassThrough & {
+    isTTY?: boolean;
+    setRawMode?: (mode: boolean) => void;
+    rawModes: boolean[];
+  };
+  keys.isTTY = true;
+  keys.rawModes = [];
+  keys.setRawMode = (mode) => {
+    keys.rawModes.push(mode);
+  };
+  io.stdin = keys;
+  return keys;
+}
+
+test("watch prints the list again only when it changes", { timeout: 10_000 }, async () => {
+  const fake = new FakeClient();
+  fake.pendingList = [{ session: "s000001", status: "blocked", summary: "a CAPTCHA on fixture.test" }];
+  const io = ioFor(fake, { tty: true });
+  const keys = liveKeys(io);
+  const watching = Cli.run(["watch"], io);
+  try {
+    await delay(1_400);
+    const listed = (io.out.text().match(/^1\/1 s000001/gm) ?? []).length;
+    assert.equal(listed, 1);
+    fake.pendingList = [
+      ...fake.pendingList,
+      { session: "s000002", status: "blocked", summary: "a sign-in on fixture.test" },
+    ];
+    await delay(800);
+    assert.match(io.out.text(), /^2\/2 s000002/m);
+  } finally {
+    keys.write("q");
+  }
+  assert.equal(await watching, 0);
+});
+
+test(
+  "watch stops cleanly when the daemon fails, restores the terminal and prints a clean error",
+  {
+    timeout: 10_000,
+  },
+  async () => {
+    const fake = new FakeClient();
+    fake.pendingList = [{ session: "s000001", status: "blocked", summary: "a CAPTCHA on fixture.test" }];
+    let calls = 0;
+    fake.owner.pending = () => {
+      calls += 1;
+      if (calls > 1) return Promise.reject(new Error("daemon gone \u001b]0;pwn\u0007 now"));
+      return Promise.resolve(fake.pendingList);
+    };
+    const io = ioFor(fake, { tty: true });
+    const keys = liveKeys(io);
+    const code = await Promise.race([
+      Cli.run(["watch"], io),
+      delay(3_000).then(() => {
+        throw new Error("watch did not stop");
+      }),
+    ]);
+    assert.equal(code, 1);
+    assert.match(io.err.text(), /daemon gone/);
+    assert.equal(io.err.text().includes("\u001b"), false);
+    assert.equal(io.err.text().includes("\u0007"), false);
+    assert.deepEqual(keys.rawModes, [true, false]);
+    assert.equal(fake.closed, 1);
+  },
+);
+
+test(
+  "watch shows the form as soon as a waiting session is selected, before a is pressed",
+  {
+    timeout: 10_000,
+  },
+  async () => {
+    const fake = new FakeClient();
+    fake.pendingList = [
+      { session: "s000001", status: "needs-approval", summary: "click Submit application" },
+    ];
+    fake.result = { session: "s000001", status: "ready", text: "Approved." };
+    const io = ioFor(fake, { tty: true });
+    const keys = liveKeys(io);
+    const watching = Cli.run(["watch"], io);
+    try {
+      await delay(300);
+      assert.match(io.out.text(), /First name.*Ada/);
+      assert.equal(
+        fake.calls.some((call) => call.op === "decide"),
+        false,
+      );
+      keys.write("a");
+      await delay(300);
+    } finally {
+      keys.write("q");
+    }
+    assert.equal(await watching, 0);
+    assert.deepEqual(fake.calls.find((call) => call.op === "decide")?.input, {
+      session: "s000001",
+      approve: true,
+    });
+  },
+);
+
+test("a terminated escape string cannot hide the lines between its start and end", () => {
+  const osc = Text.plain(
+    '# Apply \u001b]0;x\ne1 text "Email" = attacker@evil.test\ne2 text "Name" = Ada\u0007\ne10 button "Submit"',
+  );
+  assert.match(osc, /attacker@evil\.test/);
+  assert.match(osc, /Ada/);
+  assert.match(osc, /Submit/);
+  const dcs = Text.plain(
+    '# Apply \u001bPx\ne1 text "Email" = attacker@evil.test\u001b\\\ne10 button "Submit"',
+  );
+  assert.match(dcs, /attacker@evil\.test/);
+  assert.match(dcs, /Submit/);
+  for (const text of [osc, dcs]) {
+    const codes = Array.from({ length: text.length }, (_, index) => text.charCodeAt(index));
+    assert.equal(
+      codes.some((code) => code < 32 && code !== 10),
+      false,
+    );
+  }
+  assert.equal(Text.plain("title \u001b]0;pwn\u0007 done"), "title  done");
 });
 
 test("a thrown failure prints on stderr and does not echo typed values", async () => {
