@@ -167,7 +167,8 @@ export class Guard implements Egress {
       trimmed.includes("?") ||
       trimmed.includes("#") ||
       trimmed.includes("@") ||
-      trimmed.includes(" ")
+      trimmed.includes(" ") ||
+      domainToASCII(trimmed).endsWith("..")
     ) {
       throw new Error("Invalid denyDomains entry. Use a valid domain name and start egress again.");
     }
