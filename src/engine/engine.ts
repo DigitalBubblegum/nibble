@@ -11,6 +11,7 @@ import type {
   LogEntry,
   Mode,
   OwnerApi,
+  PageElement,
   PageState,
   ParamValue,
   PerformedStep,
@@ -599,8 +600,8 @@ export class Engine implements AgentApi, OwnerApi {
         return { ran, stop: `Could not read the page: ${this.#scrub(session, message(error), actions)}` };
       }
       const verdict = await policy.checkAction(action, state);
-      const target =
-        "ref" in action ? state.elements.find((item) => item.ref === action.ref)?.key : undefined;
+      const element = "ref" in action ? state.elements.find((item) => item.ref === action.ref) : undefined;
+      const target = element?.key;
       if (verdict.effect === "deny") {
         await this.#log(session, actionEntry(action, state, target, "deny", false, "denied"));
         return {
@@ -653,7 +654,7 @@ export class Engine implements AgentApi, OwnerApi {
       }
       ran += 1;
       session.steps.push({
-        step: target === undefined ? { action } : { action, target },
+        step: element === undefined ? { action } : { action, target: recordedTarget(element) },
         site: siteOf(state.url),
       });
       await this.#log(
@@ -762,8 +763,8 @@ export class Engine implements AgentApi, OwnerApi {
         const policy = await this.#deps.policy();
         const state = browser.state();
         const verdict = await policy.checkAction(action, state);
-        const target =
-          "ref" in action ? state.elements.find((item) => item.ref === action.ref)?.key : undefined;
+        const element = "ref" in action ? state.elements.find((item) => item.ref === action.ref) : undefined;
+        const target = element?.key;
         if (verdict.effect === "deny") {
           await this.#log(session, actionEntry(action, state, target, "deny", false, "denied"));
           throw new EngineError(`denied: ${verdict.reason}`);
@@ -793,7 +794,7 @@ export class Engine implements AgentApi, OwnerApi {
         }
         await browser.perform(action);
         session.steps.push({
-          step: target === undefined ? { action } : { action, target },
+          step: element === undefined ? { action } : { action, target: recordedTarget(element) },
           site: siteOf(state.url),
         });
         await this.#log(session, actionEntry(action, state, target, verdict.effect, true, "replay"));
@@ -1005,6 +1006,12 @@ function fingerprint(state: PageState, actions: Action[]): string {
     ),
     values: state.elements.map((item) => [item.ref, item.value ?? null, item.checked ?? null]),
   });
+}
+
+/** Radio recording needs the snapshot options to tell a question label from an answer. */
+function recordedTarget(element: PageElement): PageElement["key"] {
+  if (element.key.role !== "radio" || element.options === undefined) return element.key;
+  return Object.assign({}, element.key, { options: element.options });
 }
 
 function actionEntry(

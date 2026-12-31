@@ -1,17 +1,24 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type {
   Action,
+  BrowserPool,
+  BrowserSession,
   ElementKey,
   PageElement,
   PageState,
   ParamValue,
   PerformedStep,
   Recipe,
+  Verdict,
 } from "../contracts.ts";
+import { startBrowser } from "../browser/index.ts";
+import { startEgress } from "../egress/index.ts";
 import { createRecipes } from "./index.ts";
 
 const START = "https://jobs.example.test/apply";
@@ -542,19 +549,21 @@ test("the loader refuses a press step with a typed character key", async () => {
   await assert.rejects(recipes.load("typed"));
 });
 
-test("save fails when a click chooses an option and no marker is stored", async () => {
+test("save records a click that chooses an option without storing the marker", async () => {
   const { dir, recipes } = await tempRecipes();
   const steps: PerformedStep[] = [
     { action: { kind: "click", ref: "e1" }, target: key("button", "Preferred shift") },
     { action: { kind: "click", ref: "e2" }, target: key("option", MARK_SELECT) },
   ];
-  await assert.rejects(recipes.save("choice", START, steps), (error: unknown) => {
-    assert.ok(error instanceof Error);
-    assert.match(error.message, /step 2/);
-    assert.ok(!error.message.includes(MARK_SELECT));
-    return true;
-  });
-  assert.deepEqual(await readdir(dir), []);
+  const saved = await recipes.save("choice", START, steps);
+  const body = await readFile(join(dir, `${saved.name}.json`), "utf8");
+  assert.equal(body.includes(MARK_SELECT), false);
+  const first = saved.steps[0];
+  const choice = saved.steps[1];
+  assert.ok(first !== undefined && first.kind === "click");
+  assert.equal(first.param, undefined);
+  assert.ok(choice !== undefined && choice.kind === "click");
+  assert.equal(typeof choice.param, "string");
 });
 
 test("save fails when a target's name contains a value entered in the same run", async () => {
@@ -721,4 +730,712 @@ test("an accented value next to an invalid escape in an address is caught", asyn
     recipes.save("accent", "https://jobs.example.test/u/%ff%5Aqx%C3%A9/apply", steps.slice(0, 1)),
   );
   assert.deepEqual(await readdir(dir), []);
+});
+
+const MARK_RADIO = "MARKER_RADIO_7f3a9c";
+const MARK_CHECK = "MARKER_CHECK_7f3a9c";
+const MARK_SELECT_OPTION = "MARKER_SELECT_OPT_7f3a9c";
+const MARK_LIST_OPTION = "MARKER_LIST_OPT_7f3a9c";
+const MARK_COMBO_OPTION = "MARKER_COMBO_OPT_7f3a9c";
+
+async function assertChoiceClickIsAskedAgain(
+  recipes: ReturnType<typeof createRecipes>,
+  dir: string,
+  name: string,
+  recorded: ElementKey,
+  replayLabel: string,
+  marker: string,
+): Promise<void> {
+  const saved = await recipes.save(name, START, [{ action: { kind: "click", ref: "e1" }, target: recorded }]);
+  const body = await readFile(join(dir, `${saved.name}.json`), "utf8");
+  assert.equal(body.includes(marker), false, marker);
+  assert.equal(JSON.stringify(saved).includes(marker), false, marker);
+  const names = Object.keys(saved.params);
+  assert.equal(names.length, 1);
+  const param = names[0];
+  assert.ok(param !== undefined);
+  const click = saved.steps[0];
+  assert.ok(click !== undefined && click.kind === "click");
+  assert.equal(click.param, param);
+  assert.equal(click.target.label.includes(marker), false);
+
+  const asked = await recipes.replay(
+    saved,
+    {},
+    () => page(START, [element("r1", { ...recorded, label: replayLabel })]),
+    () => Promise.resolve(),
+  );
+  assert.equal(asked.ok, false);
+  assert.ok(!asked.ok);
+  assert.equal(asked.step, 0);
+  assert.match(asked.reason, /parameter|Expected/i);
+  assert.equal(asked.reason.includes(marker), false);
+
+  const sent: Action[] = [];
+  const replayed = await recipes.replay(
+    saved,
+    { [param]: replayLabel },
+    () => page(START, [element("r1", { ...recorded, label: replayLabel })]),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.deepEqual(replayed, { ok: true });
+  assert.deepEqual(sent, [{ kind: "click", ref: "r1" }]);
+}
+
+test("a radio click is recorded without the chosen label and replay asks for the value", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await assertChoiceClickIsAskedAgain(
+    recipes,
+    dir,
+    "radio-choice",
+    key("radio", MARK_RADIO, 0, "Visa sponsorship"),
+    "No",
+    MARK_RADIO,
+  );
+});
+
+test("a checkbox click is recorded without the chosen label and replay asks for the value", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await assertChoiceClickIsAskedAgain(
+    recipes,
+    dir,
+    "checkbox-choice",
+    key("checkbox", MARK_CHECK, 0, "Work arrangement"),
+    "Remote",
+    MARK_CHECK,
+  );
+});
+
+test("a select option click is recorded without the chosen label and replay asks for the value", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await assertChoiceClickIsAskedAgain(
+    recipes,
+    dir,
+    "select-choice",
+    key("option", MARK_SELECT_OPTION, 0, "Province"),
+    "Ontario",
+    MARK_SELECT_OPTION,
+  );
+});
+
+test("a listbox option click is recorded without the chosen label and replay asks for the value", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await assertChoiceClickIsAskedAgain(
+    recipes,
+    dir,
+    "listbox-choice",
+    key("option", MARK_LIST_OPTION, 0, "Colours"),
+    "Green",
+    MARK_LIST_OPTION,
+  );
+});
+
+test("a combobox option click is recorded without the chosen label and replay asks for the value", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await assertChoiceClickIsAskedAgain(
+    recipes,
+    dir,
+    "combobox-choice",
+    key("option", MARK_COMBO_OPTION, 0, "Country"),
+    "Canada",
+    MARK_COMBO_OPTION,
+  );
+});
+
+test("a plain button click is still recorded as before", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const button = key("button", "Submit application");
+  const saved = await recipes.save("button-click", START, [
+    { action: { kind: "click", ref: "e1" }, target: button },
+  ]);
+  assert.deepEqual(Object.keys(saved.params), []);
+  assert.deepEqual(saved.steps, [{ kind: "click", target: button }]);
+  const body = await readFile(join(dir, `${saved.name}.json`), "utf8");
+  assert.equal(body.includes("Submit application"), true);
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    saved,
+    {},
+    () => page(START, [element("r1", button)]),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(sent, [{ kind: "click", ref: "r1" }]);
+});
+
+test("an older recipe file that stored a chosen click loads with that choice as a parameter", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const stored = MARK_SELECT;
+  await writeFile(
+    join(dir, "legacy-choice.json"),
+    JSON.stringify({
+      version: 1,
+      name: "legacy-choice",
+      startUrl: START,
+      params: {},
+      steps: [{ kind: "click", target: key("option", stored, 0, "Country") }],
+    }),
+    "utf8",
+  );
+  const loaded = await recipes.load("legacy-choice");
+  assert.equal(JSON.stringify(loaded).includes(stored), false);
+  const names = Object.keys(loaded.params);
+  assert.equal(names.length, 1);
+  const param = names[0];
+  assert.ok(param !== undefined);
+  const click = loaded.steps[0];
+  assert.ok(click !== undefined && click.kind === "click");
+  assert.equal(click.param, param);
+  assert.equal(click.target.label.includes(stored), false);
+
+  const asked = await recipes.replay(
+    loaded,
+    {},
+    () => page(START, [element("r1", key("option", "Canada", 0, "Country"))]),
+    () => Promise.resolve(),
+  );
+  assert.equal(asked.ok, false);
+  assert.ok(!asked.ok);
+  assert.equal(asked.step, 0);
+  assert.match(asked.reason, /parameter|Expected/i);
+
+  const sent: Action[] = [];
+  const replayed = await recipes.replay(
+    loaded,
+    { [param]: "Canada" },
+    () => page(START, [element("r1", key("option", "Canada", 0, "Country"))]),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.deepEqual(replayed, { ok: true });
+  assert.deepEqual(sent, [{ kind: "click", ref: "r1" }]);
+});
+
+test("the loader refuses a click that carries a parameter on a button or link", async () => {
+  const { dir, recipes } = await tempRecipes();
+  for (const [name, role, label] of [
+    ["button-param", "button", "Submit"],
+    ["link-param", "link", "Home"],
+  ] as const) {
+    await writeFile(
+      join(dir, `${name}.json`),
+      JSON.stringify({
+        version: 1,
+        name,
+        startUrl: START,
+        params: { x: label },
+        steps: [{ kind: "click", target: key(role, label), param: "x" }],
+      }),
+      "utf8",
+    );
+    await assert.rejects(
+      () => recipes.load(name),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /malformed|invalid|parameter|click/i);
+        assert.match(error.message, role === "button" ? /button/i : /link/i);
+        return true;
+      },
+    );
+  }
+});
+
+test("two radio clicks in the same group keep only the last choice", async () => {
+  const { recipes } = await tempRecipes();
+  const saved = await recipes.save("relocate", START, [
+    { action: { kind: "click", ref: "e1" }, target: key("radio", "Yes", 0, "Relocate") },
+    { action: { kind: "click", ref: "e2" }, target: key("radio", "No", 0, "Relocate") },
+  ]);
+  assert.equal(saved.steps.length, 1);
+  assert.deepEqual(Object.keys(saved.params), ["relocate"]);
+  const step = saved.steps[0];
+  assert.ok(step !== undefined && step.kind === "click");
+  assert.equal(step.param, "relocate");
+  assert.equal(step.target.label, "");
+  assert.equal(JSON.stringify(saved).includes("Yes"), false);
+  assert.equal(JSON.stringify(saved).includes("No"), false);
+
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    saved,
+    { relocate: "Yes" },
+    () => page(START, [element("r1", key("radio", "Yes", 0, "Relocate"))]),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(sent, [{ kind: "click", ref: "r1" }]);
+});
+
+test("two checkbox clicks stay as two recorded steps", async () => {
+  const { recipes } = await tempRecipes();
+  const saved = await recipes.save("boxes", START, [
+    { action: { kind: "click", ref: "e1" }, target: key("checkbox", "Morning", 0, "Weekdays") },
+    { action: { kind: "click", ref: "e2" }, target: key("checkbox", "Evening", 0, "Weekdays") },
+  ]);
+  assert.equal(saved.steps.length, 2);
+  assert.equal(
+    saved.steps.every((step) => step.kind === "click"),
+    true,
+  );
+});
+
+test("two ungrouped radio questions both survive and both replay", async () => {
+  const { recipes } = await tempRecipes();
+  const relocate = key("radio", "Relocate");
+  const sponsor = key("radio", "Sponsor");
+  const saved = await recipes.save("ungrouped-radios", START, [
+    { action: { kind: "click", ref: "e1" }, target: relocate },
+    { action: { kind: "click", ref: "e2" }, target: sponsor },
+  ]);
+  assert.equal(saved.steps.length, 2);
+  const names = Object.keys(saved.params);
+  assert.equal(names.length, 2);
+  const first = names[0];
+  const second = names[1];
+  assert.ok(first !== undefined && second !== undefined);
+
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    saved,
+    { [first]: "Relocate", [second]: "Sponsor" },
+    () => page(START, [element("r1", relocate), element("r2", sponsor)]),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(sent, [
+    { kind: "click", ref: "r1" },
+    { kind: "click", ref: "r2" },
+  ]);
+});
+
+test("two named radio groups inside one fieldset both survive", async () => {
+  const { recipes } = await tempRecipes();
+  const relocate = key("radio", "Personal details", 0, "Personal details");
+  const sponsor = key("radio", "Personal details", 1, "Personal details");
+  const saved = await recipes.save("fieldset-radios", START, [
+    { action: { kind: "click", ref: "e1" }, target: relocate },
+    { action: { kind: "click", ref: "e2" }, target: sponsor },
+  ]);
+  assert.equal(saved.steps.length, 2);
+  assert.equal(Object.keys(saved.params).length, 2);
+  assert.equal(saved.steps[0]?.kind, "click");
+  assert.equal(saved.steps[1]?.kind, "click");
+});
+
+test("replay clicks both answers when Submit follows two radio questions", async () => {
+  const { recipes } = await tempRecipes();
+  const relocate = key("radio", "Personal details", 0, "Personal details");
+  const sponsor = key("radio", "Personal details", 1, "Personal details");
+  const submit = key("button", "Submit");
+  const saved = await recipes.save("two-questions", START, [
+    { action: { kind: "click", ref: "e1" }, target: relocate },
+    { action: { kind: "click", ref: "e2" }, target: sponsor },
+    { action: { kind: "click", ref: "e3" }, target: submit },
+  ]);
+  assert.equal(saved.steps.length, 3);
+  const names = Object.keys(saved.params);
+  assert.equal(names.length, 2);
+  const first = names[0];
+  const second = names[1];
+  assert.ok(first !== undefined && second !== undefined);
+
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    saved,
+    { [first]: "Personal details", [second]: "Personal details" },
+    () => page(START, [element("r1", relocate), element("r2", sponsor), element("r3", submit)]),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(sent, [
+    { kind: "click", ref: "r1" },
+    { kind: "click", ref: "r2" },
+    { kind: "click", ref: "r3" },
+  ]);
+});
+
+const RADIO_A = "A";
+const RADIO_B = "B";
+
+/** Same shape the engine records: the snapshot key, plus the radio options. */
+function recordedRadio(element: PageElement): ElementKey {
+  return Object.assign({}, element.key, { options: element.options ?? [] });
+}
+
+function radioForm(body: string): string {
+  return `<!doctype html><html><body><form>${body}<button type="submit">Submit</button></form></body></html>`;
+}
+
+function allowLocal(url: string): Verdict {
+  const parsed = new URL(url);
+  if (parsed.hostname === "127.0.0.1") {
+    return { effect: "allow", class: "navigate", reason: "Test rules allow this URL." };
+  }
+  return { effect: "deny", class: "navigate", reason: "Test rules deny this URL." };
+}
+
+async function serveHtml(
+  html: string,
+): Promise<{ origin: string; host: string; close: () => Promise<void> }> {
+  const server: Server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(html);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address() as AddressInfo;
+  const host = `127.0.0.1:${String(address.port)}`;
+  return {
+    origin: `http://${host}`,
+    host,
+    close: () =>
+      new Promise((resolve, reject) => {
+        server.close((error) => {
+          if (error) reject(error);
+          else resolve();
+        });
+      }),
+  };
+}
+
+async function checkedRadios(session: BrowserSession): Promise<string[]> {
+  return session.page.evaluate(() =>
+    [...document.querySelectorAll('input[type="radio"]')]
+      .filter((input) => input instanceof HTMLInputElement && input.checked)
+      .map((input) => (input.parentElement?.textContent ?? "").replace(/\s+/g, " ").trim()),
+  );
+}
+
+async function withSnapshotRadioPage(
+  html: string,
+  run: (
+    session: BrowserSession,
+    recipes: ReturnType<typeof createRecipes>,
+    startUrl: string,
+    dir: string,
+  ) => Promise<void>,
+): Promise<void> {
+  const site = await serveHtml(html);
+  const egress = await startEgress({ denyDomains: [], allowPrivateHosts: [site.host] });
+  let pool: BrowserPool | undefined;
+  try {
+    pool = await startBrowser(egress, allowLocal);
+    const session = await pool.open({ url: site.origin });
+    const { dir, recipes } = await tempRecipes();
+    await run(session, recipes, site.origin, dir);
+    await session.close();
+  } finally {
+    await pool?.close();
+    await egress.close();
+    await site.close();
+  }
+}
+
+async function assertGroupedRadioReplay(html: string, groupLabel: string, recipeName: string): Promise<void> {
+  await withSnapshotRadioPage(html, async (session, recipes, startUrl) => {
+    const radio = session.state().elements.find((element) => element.key.role === "radio");
+    assert.ok(radio);
+    assert.equal(radio.key.label, groupLabel);
+    assert.deepEqual(radio.options, [RADIO_A, RADIO_B]);
+    assert.equal(
+      session
+        .state()
+        .elements.some((element) => element.key.label === RADIO_A || element.key.label === RADIO_B),
+      false,
+    );
+
+    const saved = await recipes.save(recipeName, startUrl, [
+      { action: { kind: "click", ref: radio.ref }, target: recordedRadio(radio) },
+    ]);
+    const names = Object.keys(saved.params);
+    assert.equal(names.length, 1);
+    const param = names[0];
+    assert.ok(param !== undefined);
+    const step = saved.steps[0];
+    assert.ok(step !== undefined && step.kind === "click");
+    assert.equal(step.target.label, groupLabel);
+
+    for (const answer of [RADIO_A, RADIO_B]) {
+      await session.perform({ kind: "goto", url: startUrl });
+      const sent: Action[] = [];
+      const result = await recipes.replay(
+        saved,
+        { [param]: answer },
+        () => session.state(),
+        async (action) => {
+          sent.push(action);
+          await session.perform(action);
+        },
+      );
+      assert.deepEqual(result, { ok: true });
+      assert.equal(sent.length, 1);
+      assert.deepEqual(await checkedRadios(session), [answer]);
+    }
+
+    for (const bad of ["unknown-option", groupLabel]) {
+      await session.perform({ kind: "goto", url: startUrl });
+      const before = await checkedRadios(session);
+      const sent: Action[] = [];
+      const result = await recipes.replay(
+        saved,
+        { [param]: bad },
+        () => session.state(),
+        async (action) => {
+          sent.push(action);
+          await session.perform(action);
+        },
+      );
+      assert.equal(result.ok, false);
+      assert.ok(!result.ok);
+      assert.equal(result.step, 1);
+      assert.match(result.reason, /option|match|answer/i);
+      assert.equal(result.reason.includes(bad), false);
+      assert.deepEqual(sent, []);
+      assert.deepEqual(await checkedRadios(session), before);
+    }
+  });
+}
+
+test("replay selects A or B on a fieldset radio group from a real snapshot", async () => {
+  await assertGroupedRadioReplay(
+    radioForm(`<fieldset><legend>Personal details</legend>
+      <label><input type="radio" name="reloc" value="a" /> A</label>
+      <label><input type="radio" name="reloc" value="b" /> B</label>
+    </fieldset>`),
+    "Personal details",
+    "fieldset-radio",
+  );
+});
+
+test("replay selects A or B when the radio name is the snapshot label", async () => {
+  await assertGroupedRadioReplay(
+    radioForm(`<label><input type="radio" name="reloc" value="a" /> A</label>
+      <label><input type="radio" name="reloc" value="b" /> B</label>`),
+    "reloc",
+    "named-radio",
+  );
+});
+
+test("replay selects A or B on a radiogroup from a real snapshot", async () => {
+  await assertGroupedRadioReplay(
+    radioForm(`<div role="radiogroup" aria-label="Personal details">
+      <label><input type="radio" name="reloc" value="a" /> A</label>
+      <label><input type="radio" name="reloc" value="b" /> B</label>
+    </div>`),
+    "Personal details",
+    "radiogroup-radio",
+  );
+});
+
+test("two named radio groups with no fieldset replay both answers", async () => {
+  const html = radioForm(`<label><input type="radio" name="reloc" value="ry" /> RelocYes</label>
+    <label><input type="radio" name="reloc" value="rn" /> RelocNo</label>
+    <label><input type="radio" name="visa" value="vy" /> VisaYes</label>
+    <label><input type="radio" name="visa" value="vn" /> VisaNo</label>`);
+  await withSnapshotRadioPage(html, async (session, recipes, startUrl, dir) => {
+    const radios = session.state().elements.filter((element) => element.key.role === "radio");
+    assert.equal(radios.length, 2);
+    const reloc = radios.find((element) => element.key.label === "reloc");
+    const visa = radios.find((element) => element.key.label === "visa");
+    assert.ok(reloc);
+    assert.ok(visa);
+    assert.equal(reloc.key.group, undefined);
+    assert.equal(visa.key.group, undefined);
+    assert.deepEqual(reloc.options, ["RelocYes", "RelocNo"]);
+    assert.deepEqual(visa.options, ["VisaYes", "VisaNo"]);
+
+    const saved = await recipes.save("named-groups", startUrl, [
+      { action: { kind: "click", ref: reloc.ref }, target: recordedRadio(reloc) },
+      { action: { kind: "click", ref: visa.ref }, target: recordedRadio(visa) },
+    ]);
+    assert.deepEqual(Object.keys(saved.params).sort(), ["reloc", "visa"]);
+    assert.equal(saved.steps.length, 2);
+    const first = saved.steps[0];
+    const second = saved.steps[1];
+    assert.ok(first !== undefined && first.kind === "click");
+    assert.ok(second !== undefined && second.kind === "click");
+    assert.equal(first.target.label, "reloc");
+    assert.equal(second.target.label, "visa");
+
+    const body = await readFile(join(dir, `${saved.name}.json`), "utf8");
+    for (const answer of ["RelocYes", "RelocNo", "VisaYes", "VisaNo"]) {
+      assert.equal(JSON.stringify(saved).includes(answer), false, answer);
+      assert.equal(body.includes(answer), false, answer);
+    }
+
+    await session.perform({ kind: "goto", url: startUrl });
+    const result = await recipes.replay(
+      saved,
+      { reloc: "RelocNo", visa: "VisaYes" },
+      () => session.state(),
+      async (action) => {
+        await session.perform(action);
+      },
+    );
+    assert.deepEqual(result, { ok: true });
+    assert.deepEqual((await checkedRadios(session)).sort(), ["RelocNo", "VisaYes"]);
+  });
+});
+
+test("an unnamed radio click does not store the option label", async () => {
+  const html = radioForm(`<label><input type="radio" value="yes" /> MARKER_UNNAMED_YES</label>
+    <label><input type="radio" value="no" /> MARKER_UNNAMED_NO</label>`);
+  await withSnapshotRadioPage(html, async (session, recipes, startUrl, dir) => {
+    const radio = session.state().elements.find((element) => element.key.label === "MARKER_UNNAMED_YES");
+    assert.ok(radio);
+    assert.deepEqual(radio.options, ["MARKER_UNNAMED_YES"]);
+    const saved = await recipes.save("unnamed-radio", startUrl, [
+      { action: { kind: "click", ref: radio.ref }, target: recordedRadio(radio) },
+    ]);
+    const body = await readFile(join(dir, `${saved.name}.json`), "utf8");
+    assert.equal(JSON.stringify(saved).includes("MARKER_UNNAMED_YES"), false);
+    assert.equal(body.includes("MARKER_UNNAMED_YES"), false);
+    assert.equal(body.includes("MARKER_UNNAMED_NO"), false);
+  });
+});
+
+test("unnamed radio clicks replay from a real snapshot", async () => {
+  await withSnapshotRadioPage(
+    radioForm(`<label><input type="radio" value="a" /> Alpha</label>`),
+    async (session, recipes, startUrl) => {
+      const radio = session.state().elements.find((element) => element.key.role === "radio");
+      assert.ok(radio);
+      assert.equal(radio.key.label, "Alpha");
+      assert.deepEqual(radio.options, ["Alpha"]);
+      const saved = await recipes.save("one-unnamed-radio", startUrl, [
+        { action: { kind: "click", ref: radio.ref }, target: recordedRadio(radio) },
+      ]);
+      const param = Object.keys(saved.params)[0];
+      assert.ok(param !== undefined);
+      await session.perform({ kind: "goto", url: startUrl });
+      const result = await recipes.replay(
+        saved,
+        { [param]: "Alpha" },
+        () => session.state(),
+        async (action) => {
+          await session.perform(action);
+        },
+      );
+      assert.deepEqual(result, { ok: true });
+      assert.deepEqual(await checkedRadios(session), ["Alpha"]);
+    },
+  );
+
+  await withSnapshotRadioPage(
+    radioForm(`<label><input type="radio" value="a" /> Alpha</label>
+      <label><input type="radio" value="b" /> Beta</label>`),
+    async (session, recipes, startUrl, dir) => {
+      const radios = session.state().elements.filter((element) => element.key.role === "radio");
+      assert.equal(radios.length, 2);
+      const alpha = radios.find((element) => element.key.label === "Alpha");
+      const beta = radios.find((element) => element.key.label === "Beta");
+      assert.ok(alpha);
+      assert.ok(beta);
+      assert.deepEqual(alpha.options, ["Alpha"]);
+      assert.deepEqual(beta.options, ["Beta"]);
+      const saved = await recipes.save("two-unnamed-radios", startUrl, [
+        { action: { kind: "click", ref: alpha.ref }, target: recordedRadio(alpha) },
+        { action: { kind: "click", ref: beta.ref }, target: recordedRadio(beta) },
+      ]);
+      assert.equal(saved.steps.length, 2);
+      const names = Object.keys(saved.params);
+      assert.equal(names.length, 2);
+      const first = names[0];
+      const second = names[1];
+      assert.ok(first !== undefined && second !== undefined);
+      const body = await readFile(join(dir, `${saved.name}.json`), "utf8");
+      assert.equal(body.includes("Alpha"), false);
+      assert.equal(body.includes("Beta"), false);
+
+      await session.perform({ kind: "goto", url: startUrl });
+      const result = await recipes.replay(
+        saved,
+        { [first]: "Alpha", [second]: "Beta" },
+        () => session.state(),
+        async (action) => {
+          await session.perform(action);
+        },
+      );
+      assert.deepEqual(result, { ok: true });
+      assert.deepEqual((await checkedRadios(session)).sort(), ["Alpha", "Beta"]);
+
+      await session.perform({ kind: "goto", url: startUrl });
+      const switched = await recipes.replay(
+        saved,
+        { [first]: "Beta", [second]: "Alpha" },
+        () => session.state(),
+        async (action) => {
+          await session.perform(action);
+        },
+      );
+      assert.deepEqual(switched, { ok: true });
+      assert.deepEqual((await checkedRadios(session)).sort(), ["Alpha", "Beta"]);
+    },
+  );
+});
+
+test("a radio click saved without options does not store the answer", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const answer = "MARKER_RADIO_NO_OPTIONS";
+  const saved = await recipes.save("radio-no-options", START, [
+    { action: { kind: "click", ref: "e1" }, target: key("radio", answer) },
+  ]);
+  const body = await readFile(join(dir, `${saved.name}.json`), "utf8");
+  assert.equal(body.includes(answer), false);
+  assert.equal(JSON.stringify(saved).includes(answer), false);
+  const click = saved.steps[0];
+  assert.ok(click !== undefined && click.kind === "click");
+  assert.equal(click.target.label, "");
+  for (const label of Object.values(saved.params)) {
+    assert.equal(label.includes(answer), false);
+  }
+  for (const name of Object.keys(saved.params)) {
+    assert.equal(name.includes("marker"), false);
+  }
+});
+
+test("loading an older choice click blanks the stored answer", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const cases = [
+    ["legacy-radio", "radio", "MARKER_LEGACY_RADIO"],
+    ["legacy-checkbox", "checkbox", "MARKER_LEGACY_CHECK"],
+    ["legacy-switch", "switch", "MARKER_LEGACY_SWITCH"],
+  ] as const;
+  for (const [name, role, answer] of cases) {
+    await writeFile(
+      join(dir, `${name}.json`),
+      JSON.stringify({
+        version: 1,
+        name,
+        startUrl: START,
+        params: {},
+        steps: [{ kind: "click", target: key(role, answer) }],
+      }),
+      "utf8",
+    );
+    const loaded = await recipes.load(name);
+    assert.equal(JSON.stringify(loaded).includes(answer), false, answer);
+    const click = loaded.steps[0];
+    assert.ok(click !== undefined && click.kind === "click");
+    assert.equal(click.target.label, "");
+    assert.equal(typeof click.param, "string");
+    for (const label of Object.values(loaded.params)) {
+      assert.equal(label.includes(answer), false, answer);
+    }
+  }
 });

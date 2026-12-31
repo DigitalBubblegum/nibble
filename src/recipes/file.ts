@@ -1,4 +1,5 @@
 import type { ElementKey, Recipe, RecipeStep } from "../contracts.ts";
+import { RecipeChoices } from "./choices.ts";
 import { isNamedKey } from "./keys.ts";
 import { RecipeNames } from "./names.ts";
 import { RecipeUrls } from "./urls.ts";
@@ -8,6 +9,7 @@ const STEP_KINDS = new Set(["goto", "click", "press", "fill", "select", "check",
 export class RecipeFile {
   private readonly names = new RecipeNames();
   private readonly urls = new RecipeUrls();
+  private readonly choices = new RecipeChoices();
 
   parse(value: unknown): Recipe {
     const raw = this.record(value, "recipe");
@@ -19,7 +21,8 @@ export class RecipeFile {
     const startUrl = this.storedUrl(raw.startUrl);
     const params = this.params(raw.params);
     if (!Array.isArray(raw.steps)) throw this.invalid("steps must be an array");
-    const steps = raw.steps.map((step, index) => this.step(step, index, params));
+    const taken = new Set(Object.keys(params));
+    const steps = raw.steps.map((step, index) => this.step(step, index, params, taken));
     return { version: 1, name: raw.name, startUrl, params, steps };
   }
 
@@ -47,7 +50,12 @@ export class RecipeFile {
     return params;
   }
 
-  private step(value: unknown, index: number, params: Record<string, string>): RecipeStep {
+  private step(
+    value: unknown,
+    index: number,
+    params: Record<string, string>,
+    taken: Set<string>,
+  ): RecipeStep {
     const raw = this.record(value, `step ${String(index + 1)}`);
     if (typeof raw.kind !== "string" || !STEP_KINDS.has(raw.kind)) {
       throw this.invalid(`step ${String(index + 1)} has an unknown kind`);
@@ -59,7 +67,24 @@ export class RecipeFile {
     }
     const target = this.key(raw.target, index);
     if (raw.kind === "click") {
-      this.onlyKeys(raw, ["kind", "target"]);
+      this.onlyKeys(raw, ["kind", "target", "param"]);
+      if (raw.param !== undefined) {
+        if (typeof raw.param !== "string" || raw.param === "") {
+          throw this.invalid(`step ${String(index + 1)} needs a parameter name`);
+        }
+        if (!this.choices.isAnswer(target.role)) {
+          throw this.invalid(`step ${String(index + 1)} click on a ${target.role} cannot carry a parameter`);
+        }
+        if (!Object.hasOwn(params, raw.param)) {
+          throw this.invalid(`step ${String(index + 1)} refers to unknown parameter ${raw.param}`);
+        }
+        return { kind: "click", target: this.choices.keyOf(target), param: raw.param };
+      }
+      if (this.choices.isAnswer(target.role)) {
+        const blanked = this.choices.blankAnswer(target);
+        const param = this.choices.addParam(blanked, params, taken);
+        return { kind: "click", target: blanked, param };
+      }
       return { kind: "click", target };
     }
     if (raw.kind === "press") {

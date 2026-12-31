@@ -1,10 +1,11 @@
 import { basename } from "node:path";
 import type { ElementKey, PerformedStep, Recipe, RecipeStep } from "../contracts.ts";
+import { RecipeChoices } from "./choices.ts";
 import { isNamedKey } from "./keys.ts";
 import { RecipeNames } from "./names.ts";
 import { RecipeUrls } from "./urls.ts";
 
-/** Roles whose label is the chosen value, so a click on one would store the choice. */
+/** Roles whose label is the chosen value, so a press on one would store the choice. */
 const CHOICE_ROLES = new Set([
   "option",
   "radio",
@@ -46,6 +47,7 @@ const MIN_VALUE_LENGTH = 3;
 export class Recorder {
   private readonly names = new RecipeNames();
   private readonly urls = new RecipeUrls();
+  private readonly choices = new RecipeChoices();
 
   record(name: string, startUrl: string, steps: PerformedStep[]): Recipe {
     this.names.assertRecipeName(name);
@@ -117,12 +119,23 @@ export class Recorder {
           `Save failed at step ${number}: moving through this ${target.role} with keys would store the choice in the recipe. Set the field with select or fill and record again.`,
         );
       }
-      if ((action.kind === "click" || action.kind === "press") && CHOICE_ROLES.has(target.role)) {
+      if (action.kind === "press" && CHOICE_ROLES.has(target.role)) {
+        throw new Error(
+          `Save failed at step ${number}: pressing a key on this ${target.role} would store the choice in the recipe. Set the field with select or check and record again.`,
+        );
+      }
+      if (action.kind === "click" && CHOICE_ROLES.has(target.role) && !this.choices.isAnswer(target.role)) {
         throw new Error(
           `Save failed at step ${number}: clicking this ${target.role} would store the choice in the recipe. Set the field with select or check and record again.`,
         );
       }
-      if (holdsValue([target.label, target.group ?? "", ...target.frames])) {
+      const named =
+        this.choices.isAnswer(target.role) &&
+        action.kind === "click" &&
+        !this.choices.keepsQuestionLabel(target)
+          ? [target.group ?? "", ...target.frames]
+          : [target.label, target.group ?? "", ...target.frames];
+      if (holdsValue(named)) {
         throw new Error(
           `Save failed at step ${number}: the target's name contains a value entered in this run, so the recipe would store it. Record again without that step.`,
         );
@@ -191,6 +204,19 @@ export class Recorder {
         last.set(id, index);
         return;
       }
+      if (kind === "click") {
+        const target = this.requireTarget(step);
+        if (target.role === "radio") {
+          const id = this.choices.radioGroupId(target);
+          if (id !== undefined) {
+            const previous = last.get(id);
+            if (previous !== undefined) dropped.add(previous);
+            last.clear();
+            last.set(id, index);
+            return;
+          }
+        }
+      }
       last.clear();
     });
     return steps.filter((_, index) => !dropped.has(index));
@@ -210,12 +236,17 @@ export class Recorder {
       return { kind: "goto", url: this.urls.stripQuery(action.url) };
     }
     const target = this.requireTarget(step);
-    if (action.kind === "click") return { kind: "click", target };
-    if (action.kind === "press") return { kind: "press", target, key: action.key };
-    const param = this.names.uniqueParam(this.names.paramFromLabel(target.label), taken);
+    const key = this.choices.keyOf(target);
+    if (action.kind === "click") {
+      if (!this.choices.isAnswer(target.role)) return { kind: "click", target: key };
+      const param = this.choices.addParam(target, params, taken);
+      return { kind: "click", target: this.choices.blank(target), param };
+    }
+    if (action.kind === "press") return { kind: "press", target: key, key: action.key };
+    const param = this.names.uniqueParam(this.names.paramFromLabel(key.label), taken);
     taken.add(param);
-    params[param] = target.label;
-    return { kind: action.kind, target, param };
+    params[param] = key.label;
+    return { kind: action.kind, target: key, param };
   }
 
   private requireTarget(step: PerformedStep): ElementKey {
