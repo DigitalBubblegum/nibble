@@ -25,7 +25,8 @@ function fakeSession(address: { url: string }, performed: Action[]): BrowserSess
     ],
     messages: [],
   };
-  const page = { url: () => address.url } as unknown as Page;
+  const context = { route: () => Promise.resolve(), unroute: () => Promise.resolve() };
+  const page = { url: () => address.url, context: () => context } as unknown as Page;
   return {
     page,
     state: () => state,
@@ -68,6 +69,42 @@ test("refilling stops at once if the window moves to another site during the ref
     assert.equal(refill.step, 2);
     assert.match(refill.reason, /different site/);
     assert.doesNotMatch(refill.reason, /secret-last-name/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("nothing is refilled when the window cannot be kept from sending the form", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "nibble-handoff-"));
+  try {
+    const performed: Action[] = [];
+    const original = fakeSession({ url: "https://jobs.example.test/apply" }, []);
+    const browser: BrowserPool = {
+      open: (options) => {
+        const session = fakeSession({ url: options.url }, performed);
+        const failing = {
+          url: () => options.url,
+          context: () => ({ route: () => Promise.reject(new Error("closed")) }),
+        } as unknown as Page;
+        return Promise.resolve({ ...session, page: failing });
+      },
+      close: () => Promise.resolve(),
+    };
+    const alarm = new Alarm({
+      clock: { now: () => 0, every: () => () => undefined },
+      platform: "linux",
+      sound: () => Promise.resolve("/nonexistent/alarm.wav"),
+      run: () => Promise.resolve(true),
+      bell: () => undefined,
+    });
+    const handoff = new HandoffService(browser, createRecipes(directory), alarm);
+    const { refill } = await handoff.takeOver(original, [
+      { action: { kind: "fill", ref: "e1", value: "Ada" }, target: first },
+    ]);
+    assert.deepEqual(performed, [], "no field was typed");
+    assert.ok(!refill.ok);
+    assert.equal(refill.step, 1);
+    assert.match(refill.reason, /could not be kept from sending/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

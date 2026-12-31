@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+import type { Request, Route } from "playwright";
 import type {
   Action,
   BlockKind,
@@ -48,6 +50,62 @@ function withLimit<T>(promise: Promise<T>, ms: number, message: string): Promise
 const OTHER_SITE =
   "Nothing more was refilled: the window is on a different site from the blocked page, for example after a redirect. Check the address before typing anything.";
 
+/** Said when the window cannot be kept from sending anything, so nothing is refilled. */
+const NO_HOLD =
+  "Nothing was refilled: the window could not be kept from sending the form while fields were filled in. Fill in the fields yourself.";
+
+/**
+ * A page's own scripts can react to a filled field by sending the form. Sending stays held
+ * this long after the last field, for scripts that wait a moment before they send.
+ */
+export const HOLD_AFTER_MS = 500;
+
+/** Methods that only read. Anything else from the site could send what was typed. */
+const READ_ONLY = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * True when a request would send something from the site's own pages, or move a page away:
+ * a form being sent, a script posting data, or a page or window changing address.
+ * A third-party frame, such as a CAPTCHA, may still load and talk to its own server.
+ */
+function wouldSend(request: Request, site: string): boolean {
+  let fromSite = true;
+  try {
+    const frame = request.frame();
+    fromSite = frame.parentFrame() === null || originOf(frame.url()) === site;
+  } catch {
+    // No frame, for example a worker: treat it as the site's own.
+  }
+  if (!fromSite) return false;
+  return request.isNavigationRequest() || !READ_ONLY.has(request.method().toUpperCase());
+}
+
+/**
+ * Holds back everything the window would send until the returned function is called.
+ * A held page change is answered with "no content", so the browser stays on the filled page.
+ */
+async function holdSending(session: BrowserSession, site: string): Promise<() => Promise<void>> {
+  const context = session.page.context();
+  const handler = async (route: Route): Promise<void> => {
+    try {
+      const request = route.request();
+      if (!wouldSend(request, site)) {
+        await route.fallback();
+      } else if (request.isNavigationRequest()) {
+        await route.fulfill({ status: 204, body: "" });
+      } else {
+        await route.abort("blockedbyclient");
+      }
+    } catch {
+      // The window closed while the request was waiting.
+    }
+  };
+  await context.route("**/*", handler);
+  return async () => {
+    await context.unroute("**/*", handler).catch(() => undefined);
+  };
+}
+
 /** The scheme, host and port of an address, or null when it has none. */
 function originOf(url: string): string | null {
   try {
@@ -63,12 +121,20 @@ export class HandoffService implements Handoff {
   readonly #recipes: Pick<Recipes, "refill">;
   readonly #alarm: Alarm;
   readonly #loginMs: number;
+  readonly #holdAfterMs: number;
 
-  constructor(browser: BrowserPool, recipes: Pick<Recipes, "refill">, alarm: Alarm, loginMs = LOGIN_MS) {
+  constructor(
+    browser: BrowserPool,
+    recipes: Pick<Recipes, "refill">,
+    alarm: Alarm,
+    loginMs = LOGIN_MS,
+    holdAfterMs = HOLD_AFTER_MS,
+  ) {
     this.#browser = browser;
     this.#recipes = recipes;
     this.#alarm = alarm;
     this.#loginMs = loginMs;
+    this.#holdAfterMs = holdAfterMs;
   }
 
   async detect(session: BrowserSession): Promise<BlockKind | null> {
@@ -103,7 +169,41 @@ export class HandoffService implements Handoff {
     if (!onSite()) return { visible, refill: otherSite(first) };
     const watch = { leftSite: false };
 
-    const result = await this.#recipes.refill(
+    let release: () => Promise<void>;
+    try {
+      release = await holdSending(visible, site ?? "");
+    } catch {
+      return { visible, refill: { ok: false, step: first, reason: `${NO_HOLD} ${REOPEN_LIMIT}` } };
+    }
+    let result: ReplayResult;
+    try {
+      result = await this.#refill(kept, visible, onSite, watch);
+      await delay(this.#holdAfterMs);
+    } finally {
+      await release();
+    }
+    if (result.ok) return { visible, refill: result };
+
+    const original = kept[result.step - 1]?.number ?? result.step;
+    if (watch.leftSite || !onSite()) return { visible, refill: otherSite(original) };
+    const reason = result.reason.replace(/^Step \d+ failed\./, `Step ${String(original)} failed.`);
+    return {
+      visible,
+      refill: {
+        ok: false,
+        step: original,
+        reason: `${reason} The window is left open where refilling stopped. ${REOPEN_LIMIT}`,
+      },
+    };
+  }
+
+  #refill(
+    kept: { step: PerformedStep }[],
+    visible: BrowserSession,
+    onSite: () => boolean,
+    watch: { leftSite: boolean },
+  ): Promise<ReplayResult> {
+    return this.#recipes.refill(
       kept.map((item) => item.step),
       () => visible.state(),
       async (action) => {
@@ -118,19 +218,6 @@ export class HandoffService implements Handoff {
         await visible.perform(action);
       },
     );
-    if (result.ok) return { visible, refill: result };
-
-    const original = kept[result.step - 1]?.number ?? result.step;
-    if (watch.leftSite || !onSite()) return { visible, refill: otherSite(original) };
-    const reason = result.reason.replace(/^Step \d+ failed\./, `Step ${String(original)} failed.`);
-    return {
-      visible,
-      refill: {
-        ok: false,
-        step: original,
-        reason: `${reason} The window is left open where refilling stopped. ${REOPEN_LIMIT}`,
-      },
-    };
   }
 }
 

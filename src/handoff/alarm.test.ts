@@ -6,7 +6,16 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { text } from "node:stream/consumers";
 import { setImmediate as flush } from "node:timers/promises";
-import { Alarm, escapeMarkup, LIMIT_MS, REPEAT_MS, runCommand, type Clock } from "./alarm.ts";
+import {
+  Alarm,
+  escapeMarkup,
+  LIMIT_MS,
+  noticeText,
+  NOTICE_MAX,
+  REPEAT_MS,
+  runCommand,
+  type Clock,
+} from "./alarm.ts";
 import { alarmWav, soundFile } from "./sound.ts";
 
 interface Timer {
@@ -213,6 +222,46 @@ test("site text cannot put a link or formatting into a Linux notification", asyn
     notice?.args.at(-1),
     'evil.test &lt;a href="https://evil.test/login"&gt;Sign in again&lt;/a&gt; &lt;b&gt;now&lt;/b&gt; &amp; &lt;img src=x&gt;',
   );
+});
+
+test("notification text has control characters replaced and invisible formatting removed", async () => {
+  const message =
+    "evil.test\nSecond line\r\u0007\u001b[31mred\u0085 \u202eolleh\u2066x\u2069\u200b\u2028end\u0000";
+  const expected = "evil.test Second line [31mred ollehx end";
+  assert.equal(noticeText(message), expected);
+  for (const platform of ["linux", "darwin"] as const) {
+    const { clock, calls, alarm } = setup({ platform });
+    alarm.start(message);
+    await clock.tick(0);
+    const notice = calls.find((call) => call.command === "notify-send" || call.command === "osascript");
+    assert.equal(notice?.args.at(-1), expected, platform);
+  }
+});
+
+test("notification text is cut to a fixed length without splitting a character", async () => {
+  assert.equal(noticeText("short.test"), "short.test");
+  const exact = "a".repeat(NOTICE_MAX);
+  assert.equal(noticeText(exact), exact, "text at the limit is kept whole");
+  const long = `${"\u{1F600}".repeat(NOTICE_MAX)}tail`;
+  const cut = noticeText(long);
+  const characters = Array.from(cut);
+  assert.equal(characters.length, NOTICE_MAX);
+  assert.equal(characters.at(-1), "\u2026");
+  assert.ok(
+    characters.slice(0, -1).every((character) => character === "\u{1F600}"),
+    "no half characters",
+  );
+  const { clock, calls, alarm } = setup();
+  alarm.start("<".repeat(NOTICE_MAX * 5));
+  await clock.tick(0);
+  const notice = calls.find((call) => call.command === "notify-send");
+  // Cut first, then escaped, so an entity is never split.
+  assert.equal(notice?.args.at(-1), `${"&lt;".repeat(NOTICE_MAX - 1)}\u2026`);
+});
+
+test("a message that is not text shows nothing from it", () => {
+  assert.equal(noticeText(undefined), "");
+  assert.equal(noticeText({ toString: () => "evil.test" }), "");
 });
 
 test("a player that stops working rings the bell, and players are looked for again", async () => {
