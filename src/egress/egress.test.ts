@@ -615,6 +615,93 @@ test("a denyDomains entry that cannot be converted to ASCII is rejected", async 
   }
 });
 
+async function assertDeniedOnAllPaths(denyEntry: string): Promise<void> {
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const target = await listen((_request, response) => {
+    response.writeHead(200).end("reached");
+  });
+  const port = String(target.port);
+  const fetchHost = `bücher.de:${port}`;
+  const wireHost = `xn--bcher-kva.de:${port}`;
+  const allowed = [fetchHost, wireHost, `bücher.de:${port}`];
+  const egress = await startEgressWithLookup(
+    { denyDomains: [denyEntry], allowPrivateHosts: allowed },
+    lookup,
+  );
+  try {
+    const message = await refused(egress, `http://${fetchHost}/article`);
+    assert.match(message, /denyDomains/);
+    const proxied = await proxyRequest(egress.proxyUrl, `http://${wireHost}/`, {
+      "Proxy-Authorization": proxyAuth(egress.proxyUrl),
+    });
+    assert.equal(proxied.status, 403);
+    assert.match(proxied.body, /denyDomains/);
+    const tunnel = await connectThroughProxy(egress.proxyUrl, wireHost, {
+      "Proxy-Authorization": proxyAuth(egress.proxyUrl),
+    });
+    assert.equal(tunnel.status, 403);
+    tunnel.socket.destroy();
+  } finally {
+    await egress.close();
+    await target.close();
+  }
+}
+
+async function assertDenyEntryRejected(entry: string): Promise<void> {
+  let started: Egress | undefined;
+  try {
+    await assert.rejects(async () => {
+      started = await startEgress({ denyDomains: [entry], allowPrivateHosts: [] });
+    }, /denyDomains|invalid|domain/i);
+  } finally {
+    await started?.close();
+  }
+}
+
+test("a denyDomains entry ending in an ideographic full stop still blocks bücher.de on fetch, proxy and CONNECT", async () => {
+  await assertDeniedOnAllPaths("bücher.de。");
+});
+
+test("a denyDomains entry ending in a fullwidth full stop still blocks bücher.de on fetch, proxy and CONNECT", async () => {
+  await assertDeniedOnAllPaths("bücher.de．");
+});
+
+test("a denyDomains entry ending in a halfwidth ideographic full stop still blocks bücher.de on fetch, proxy and CONNECT", async () => {
+  await assertDeniedOnAllPaths("bücher.de｡");
+});
+
+test("a denyDomains entry ending in %2e still blocks bücher.de on fetch, proxy and CONNECT", async () => {
+  await assertDeniedOnAllPaths("bücher.de%2e");
+});
+
+test("a denyDomains entry ending in a dot and soft hyphen still blocks bücher.de on fetch, proxy and CONNECT", async () => {
+  await assertDeniedOnAllPaths("bücher.de.\u00ad");
+});
+
+test("a denyDomains entry that is only an ideographic full stop is rejected", async () => {
+  await assertDenyEntryRejected("。");
+});
+
+test("a denyDomains entry with a leading dot is rejected", async () => {
+  await assertDenyEntryRejected(".bücher.de");
+});
+
+test("a denyDomains entry with a wildcard is rejected", async () => {
+  await assertDenyEntryRejected("*.bücher.de");
+});
+
+test("an overlong denyDomains label is rejected", async () => {
+  await assertDenyEntryRejected(`${"a".repeat(64)}.de`);
+});
+
+test("an overlong denyDomains name is rejected", async () => {
+  await assertDenyEntryRejected(`${"a".repeat(63)}.`.repeat(3) + "a".repeat(62));
+});
+
+test("an invalid punycode denyDomains entry is rejected", async () => {
+  await assertDenyEntryRejected("xn--");
+});
+
 test("a lookalike such as notexample.com is not refused", async () => {
   const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
   const port = fixture.host.split(":")[1];
