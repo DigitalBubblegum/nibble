@@ -3,7 +3,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import type { PageState } from "../contracts.ts";
 import { startFixtureServer, type FixtureServer } from "../../test/support/fixture-server.ts";
-import { createSnapshotter, render } from "./index.ts";
+import { createSnapshotter, render, renderDiff } from "./index.ts";
 
 const TOKEN = "nibble-test-token-not-real";
 const USERINFO = "nibble-user:nibble-pass-not-real";
@@ -150,6 +150,79 @@ test("clicking a captured link still works after render shortens its target", as
   await handle.click();
   await page.waitForURL(/\/article\?h=1/);
   assert.equal(new URL(page.url()).searchParams.get("h"), "1");
+});
+
+test("reader markdown links with escaped parentheses drop the query and keep the path", () => {
+  const state = pageState({
+    content: `[Wiki](https://jobs.example.test/wiki/Foo_\\(bar\\)?token=${TOKEN})`,
+  });
+  const markdown = render(state, httpOptions);
+  assert.equal(markdown.includes(TOKEN), false, markdown);
+  assert.equal(markdown.includes("token="), false, markdown);
+  assert.match(markdown, /\[Wiki\]\(https:\/\/jobs\.example\.test\/wiki\/Foo_\\\(bar\\\)\?…\)/);
+});
+
+test("a query that contains an escaped parenthesis does not leak the rest of the query", () => {
+  const state = pageState({
+    content: `[QueryParen](https://jobs.example.test/path?q=a\\)b&token=${TOKEN})`,
+  });
+  const markdown = render(state, httpOptions);
+  assert.equal(markdown.includes(TOKEN), false, markdown);
+  assert.equal(markdown.includes("token="), false, markdown);
+  assert.match(markdown, /https:\/\/jobs\.example\.test\/path/);
+});
+
+test("a link label and field value that are URLs with parentheses drop the query", async () => {
+  const href = `https://jobs.example.test/wiki/Foo_(bar)?token=${TOKEN}`;
+  await page.setContent(`<!doctype html>
+    <html lang="en">
+      <head><title>Named URL</title></head>
+      <body>
+        <a href="${href}">${href}</a>
+        <label>Site <input value="${href}" /></label>
+      </body>
+    </html>`);
+  const snapshotter = createSnapshotter();
+  const before = await snapshotter.capture(page);
+  const rendered = render(before.state, browserOptions);
+  assert.equal(rendered.includes(TOKEN), false, rendered);
+  const link = before.state.elements.find((element) => element.key.role === "link");
+  assert.ok(link);
+  assert.equal(link.key.label.includes(TOKEN), true);
+
+  await page.locator("input").fill(`https://jobs.example.test/wiki/Foo_(bar)?token=${TOKEN}-next`);
+  const after = await snapshotter.capture(page);
+  const diff = renderDiff(before.state, after.state, browserOptions);
+  assert.equal(diff.includes(TOKEN), false, diff);
+  assert.equal(diff.includes(`${TOKEN}-next`), false, diff);
+});
+
+test("mailto links keep the address and drop the query", () => {
+  const state = pageState({
+    content: "[Email HR](mailto:hr@example.test?subject=Job)",
+  });
+  const markdown = render(state, httpOptions);
+  assert.equal(markdown.includes("subject=Job"), false, markdown);
+  assert.equal(markdown.includes("mailto://"), false, markdown);
+  assert.match(markdown, /mailto:hr@example\.test/);
+});
+
+test("select options keep their exact labels so a choice can still be matched", () => {
+  const first = `https://jobs.example.test/pick?id=1&token=${TOKEN}`;
+  const second = `https://jobs.example.test/pick?id=2&token=${TOKEN}`;
+  const state = pageState({
+    elements: [
+      {
+        ref: "e1",
+        key: { role: "select", label: "Pick", nth: 0, frames: [] },
+        options: [first, second],
+        value: first,
+      },
+    ],
+  });
+  const markdown = render(state, browserOptions);
+  assert.equal(markdown.includes(first), true, markdown);
+  assert.equal(markdown.includes(second), true, markdown);
 });
 
 test("a listing capture keeps element keys while rendered output hides query strings", async () => {

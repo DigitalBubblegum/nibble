@@ -55,7 +55,7 @@ export function shortenUrlsInText(text: string): string {
     /\b((?:href|src|action)\s*=\s*["'])([^"']+)(["'])/gi,
     (_match, open: string, url: string, close: string) => `${open}${shortenUrl(url)}${close}`,
   );
-  return out.replace(/\bhttps?:\/\/[^\s<>"')\]]+/gi, (found) => shortenUrl(found));
+  return replaceBareUrls(out);
 }
 
 function replaceMarkdownUrls(text: string): string {
@@ -81,24 +81,116 @@ function replaceMarkdownUrls(text: string): string {
 }
 
 function markdownDestEnd(text: string, destStart: number): number {
-  for (let i = destStart; i < text.length; i += 1) {
-    if (text[i] === ")") return i;
+  let i = destStart;
+  while (i < text.length && text[i] === " ") i += 1;
+  if (text[i] === "<") {
+    const close = text.indexOf(">", i + 1);
+    if (close === -1) return -1;
+    const end = text.indexOf(")", close + 1);
+    return end;
+  }
+  let depth = 0;
+  for (; i < text.length; i += 1) {
+    const char = text[i];
+    if (char === "\\") {
+      i += 1;
+      continue;
+    }
+    if (char === "(") {
+      depth += 1;
+      continue;
+    }
+    if (char === ")") {
+      if (depth === 0) return i;
+      depth -= 1;
+    }
   }
   return -1;
 }
 
 function shortenMarkdownDest(dest: string): string {
+  const leading = dest.match(/^\s*/)?.[0] ?? "";
   const trimmed = dest.trim();
   if (trimmed.startsWith("<")) {
     const close = trimmed.indexOf(">");
     if (close !== -1) {
       const url = trimmed.slice(1, close);
-      return `<${shortenUrl(url)}>${trimmed.slice(close + 1)}`;
+      return `${leading}<${shortenUrl(url)}>${trimmed.slice(close + 1)}`;
     }
   }
-  const space = trimmed.search(/\s/);
-  if (space === -1) return shortenUrl(trimmed);
-  return `${shortenUrl(trimmed.slice(0, space))}${trimmed.slice(space)}`;
+  const space = firstUnescapedSpace(trimmed);
+  const raw = space === -1 ? trimmed : trimmed.slice(0, space);
+  const rest = space === -1 ? "" : trimmed.slice(space);
+  return `${leading}${escapeMarkdownUrl(shortenUrl(unescapeMarkdownUrl(raw)))}${rest}`;
+}
+
+function firstUnescapedSpace(value: string): number {
+  for (let i = 0; i < value.length; i += 1) {
+    if (value[i] === "\\") {
+      i += 1;
+      continue;
+    }
+    if (value[i] === " " || value[i] === "\t") return i;
+  }
+  return -1;
+}
+
+function unescapeMarkdownUrl(value: string): string {
+  return value.replace(/\\([()\\])/g, "$1");
+}
+
+function escapeMarkdownUrl(value: string): string {
+  return value.replace(/[()]/g, "\\$&");
+}
+
+function replaceBareUrls(text: string): string {
+  let out = "";
+  let index = 0;
+  while (index < text.length) {
+    const dest = text.indexOf("](", index);
+    const start = bareUrlStart(text, index);
+    if (start === -1) {
+      out += text.slice(index);
+      break;
+    }
+    if (dest !== -1 && dest < start) {
+      const destEnd = markdownDestEnd(text, dest + 2);
+      if (destEnd !== -1 && destEnd >= start) {
+        out += text.slice(index, destEnd + 1);
+        index = destEnd + 1;
+        continue;
+      }
+    }
+    const end = bareUrlEnd(text, start);
+    out += text.slice(index, start);
+    out += shortenUrl(text.slice(start, end));
+    index = end;
+  }
+  return out;
+}
+
+function bareUrlStart(text: string, from: number): number {
+  const slice = text.slice(from);
+  const match = /https?:\/\//i.exec(slice);
+  if (!match) return -1;
+  return from + match.index;
+}
+
+function bareUrlEnd(text: string, start: number): number {
+  let end = start;
+  let depth = 0;
+  while (end < text.length) {
+    const char = text.charAt(end);
+    if (/\s/.test(char) || char === "<" || char === ">" || char === '"' || char === "'") break;
+    if (char === "(") depth += 1;
+    if (char === ")") {
+      if (depth === 0) break;
+      depth -= 1;
+    }
+    end += 1;
+  }
+  while (end > start && /[.,;:!?]$/.test(text.slice(start, end))) end -= 1;
+  return end;
 }
 
 function shortenAbsoluteUrl(value: string): string | undefined {
@@ -111,12 +203,23 @@ function shortenAbsoluteUrl(value: string): string | undefined {
     const hadHash = value.includes("#");
     const hadUser = parsed.username !== "" || parsed.password !== "";
     if (!hadQuery && !hadHash && !hadUser) return value;
-    const prefix = protocolRelative ? "//" : `${parsed.protocol}//`;
-    const shortened = `${prefix}${parsed.host}${parsed.pathname}`;
-    return hadQuery ? `${shortened}${QUERY_MARK}` : shortened;
+    if (protocolRelative || parsed.protocol === "http:" || parsed.protocol === "https:") {
+      const prefix = protocolRelative ? "//" : `${parsed.protocol}//`;
+      const shortened = `${prefix}${parsed.host}${parsed.pathname}`;
+      return hadQuery ? `${shortened}${QUERY_MARK}` : shortened;
+    }
+    return shortenNonHierarchicalUrl(value, hadQuery);
   } catch {
     return undefined;
   }
+}
+
+function shortenNonHierarchicalUrl(value: string, hadQuery: boolean): string {
+  const hash = value.indexOf("#");
+  const withoutHash = hash === -1 ? value : value.slice(0, hash);
+  const query = withoutHash.indexOf("?");
+  const base = query === -1 ? withoutHash : withoutHash.slice(0, query);
+  return hadQuery || query !== -1 ? `${base}${QUERY_MARK}` : base;
 }
 
 function shortenRelativeUrl(value: string): string {

@@ -73,14 +73,15 @@ export function renderElement(element: PageElement, maxOptions: number): string 
     parts.push(`(${element.accept.map((item) => escapeText(item.replace(/^\./, ""))).join(", ")})`);
   }
   if (element.value !== undefined && element.value !== "") {
-    parts.push(`= ${quote(shortenUrlsInText(element.value))}`);
+    const shown = element.key.role === "select" ? element.value : shortenUrlsInText(element.value);
+    parts.push(`= ${quote(shown)}`);
   }
   if (element.checked) parts.push("= checked");
   return parts.join(" ");
 }
 
 function optionList(ref: string, options: string[], maxOptions: number): string {
-  const escaped = options.map((option) => escapeText(shortenUrlsInText(option)));
+  const escaped = options.map((option) => escapeText(option));
   if (escaped.length <= maxOptions) return `(${escaped.join(" | ")})`;
   const shown = escaped.slice(0, maxOptions);
   const more = escaped.length - shown.length;
@@ -89,7 +90,10 @@ function optionList(ref: string, options: string[], maxOptions: number): string 
 
 function renderChange(before: PageElement, after: PageElement): string | undefined {
   const bits: string[] = [];
-  if (before.value !== after.value) bits.push(`= ${quote(shortenUrlsInText(after.value ?? ""))}`);
+  if (before.value !== after.value) {
+    const shown = after.key.role === "select" ? (after.value ?? "") : shortenUrlsInText(after.value ?? "");
+    bits.push(`= ${quote(shown)}`);
+  }
   if (before.checked !== after.checked) bits.push(after.checked ? "= checked" : "= unchecked");
   if (before.disabled !== after.disabled) bits.push(after.disabled ? "(disabled)" : "(enabled)");
   if (JSON.stringify(before.options) !== JSON.stringify(after.options) && after.options) {
