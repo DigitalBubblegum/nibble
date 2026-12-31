@@ -13,18 +13,17 @@ export class RecipeChoices {
 
   /**
    * A snapshot radio group is labelled with the question or the radio name.
-   * That label is not the chosen answer, so it stays on the recorded key.
-   * An unnamed radio is labelled with its option, and that label is blanked.
+   * That label is kept only when the recorded target carries options and the
+   * label is not one of those options. Without options, the label is treated
+   * as the chosen answer and blanked.
    */
   keepsQuestionLabel(target: ElementKey): boolean {
     if (target.role !== "radio") return false;
     const label = target.label.trim();
     if (label === "") return false;
-    const group = target.group?.trim() ?? "";
-    if (group !== "" && label === group) return true;
     const options = this.optionsOf(target);
-    if (options !== undefined) return !options.includes(label);
-    return group === "";
+    if (options === undefined || options.length === 0) return false;
+    return !options.includes(label);
   }
 
   /** Drops the chosen label so the recipe file does not keep the answer. */
@@ -32,6 +31,11 @@ export class RecipeChoices {
     const key = this.keyOf(target);
     if (this.keepsQuestionLabel(target)) return key;
     return { ...key, label: "" };
+  }
+
+  /** Older files stored the chosen answer as the label. Always drop it. */
+  blankAnswer(target: ElementKey): ElementKey {
+    return { ...this.keyOf(target), label: "" };
   }
 
   /** Field name used for the parameter: the group, the radio question, or the role. */
@@ -66,13 +70,29 @@ export class RecipeChoices {
    * options are the answers. Find it by the recorded key, including that label.
    */
   groupedRadio(target: ElementKey, elements: readonly PageElement[]): PageElement | undefined {
-    if (target.role !== "radio") return undefined;
+    if (target.role !== "radio" || target.label === "") return undefined;
     const matches = elements.filter((element) => this.sameRadioGroup(target, element));
     if (matches.length === 0) return undefined;
     if (matches.length > 1) {
       throw new Error("several elements match the target. Record the recipe again.");
     }
     return matches[0];
+  }
+
+  /**
+   * An unnamed snapshot radio is one element whose label is its only option.
+   * A blank recorded label finds the one whose label equals the supplied value.
+   */
+  unnamedRadio(target: ElementKey, value: string, elements: readonly PageElement[]): PageElement | undefined {
+    if (target.role !== "radio" || target.label !== "") return undefined;
+    const candidates = elements.filter((element) => this.sameUnnamedRadio(target, element));
+    if (candidates.length === 0) return undefined;
+    const matches = candidates.filter((element) => element.key.label === value);
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) {
+      throw new Error("several elements match the target. Record the recipe again.");
+    }
+    throw new Error("no exact option match. Choose one of the listed options and replay again.");
   }
 
   /** Exact option text. The group's own label is not an answer. */
@@ -118,11 +138,24 @@ export class RecipeChoices {
 
   private sameRadioGroup(target: ElementKey, element: PageElement): boolean {
     if (element.key.role !== "radio") return false;
+    if (this.isUnnamedRadio(element)) return false;
     if ((element.options?.length ?? 0) === 0) return false;
     if (element.key.nth !== target.nth) return false;
     if ((element.key.group ?? "") !== (target.group ?? "")) return false;
     if (JSON.stringify(element.key.frames) !== JSON.stringify(target.frames)) return false;
-    if (target.label !== "" && element.key.label !== target.label) return false;
-    return true;
+    return element.key.label === target.label;
+  }
+
+  private sameUnnamedRadio(target: ElementKey, element: PageElement): boolean {
+    if (!this.isUnnamedRadio(element)) return false;
+    if (element.key.nth !== target.nth) return false;
+    if ((element.key.group ?? "") !== (target.group ?? "")) return false;
+    return JSON.stringify(element.key.frames) === JSON.stringify(target.frames);
+  }
+
+  /** Snapshot unnamed radio: one element whose label is its only option. */
+  private isUnnamedRadio(element: PageElement): boolean {
+    const options = element.options ?? [];
+    return element.key.role === "radio" && options.length === 1 && options[0] === element.key.label;
   }
 }

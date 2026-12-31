@@ -139,6 +139,8 @@ export class Replay {
       const value = params[step.param];
       if (typeof value !== "string") throw new StepError(`parameter ${step.param} must be a string`);
       try {
+        const unnamed = this.choices.unnamedRadio(step.target, value, state.elements);
+        if (unnamed !== undefined) return { kind: "click", ref: unnamed.ref };
         const group = this.choices.groupedRadio(step.target, state.elements);
         if (group !== undefined) {
           const option = this.choices.optionOf(group, value);

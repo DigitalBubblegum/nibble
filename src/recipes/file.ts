@@ -78,11 +78,12 @@ export class RecipeFile {
         if (!Object.hasOwn(params, raw.param)) {
           throw this.invalid(`step ${String(index + 1)} refers to unknown parameter ${raw.param}`);
         }
-        return { kind: "click", target: this.choices.blank(target), param: raw.param };
+        return { kind: "click", target: this.choices.keyOf(target), param: raw.param };
       }
       if (this.choices.isAnswer(target.role)) {
-        const param = this.choices.addParam(target, params, taken);
-        return { kind: "click", target: this.choices.blank(target), param };
+        const blanked = this.choices.blankAnswer(target);
+        const param = this.choices.addParam(blanked, params, taken);
+        return { kind: "click", target: blanked, param };
       }
       return { kind: "click", target };
     }
