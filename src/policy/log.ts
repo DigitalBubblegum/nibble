@@ -15,10 +15,13 @@ const CHOICE_ITEM_ROLES = new Set([
 /** Roles whose selection is a chosen answer. */
 const CHOICE_FIELD_ROLES = new Set(["combobox", "listbox", "select"]);
 
-export class ChoiceLog {
-  readonly marker = "[choice]";
+const LABEL_CONTINUES = /[\p{L}\p{N}_]/u;
 
-  hidesChoice(entry: LogEntry): boolean {
+// eslint-disable-next-line @typescript-eslint/no-extraneous-class -- owner prefers static methods on ChoiceLog
+export class ChoiceLog {
+  static readonly marker = "[choice]";
+
+  static hidesChoice(entry: LogEntry): boolean {
     const target = entry.target;
     if (target === undefined) return false;
     const role = target.role.toLowerCase();
@@ -27,25 +30,54 @@ export class ChoiceLog {
     return entry.action === "select" || entry.action === "click";
   }
 
-  target(entry: LogEntry): ElementKey | undefined {
+  static target(entry: LogEntry): ElementKey | undefined {
     const target = entry.target;
     if (target === undefined) return undefined;
     if (!this.hidesChoice(entry)) return target;
     return { ...target, label: this.marker };
   }
 
-  detail(entry: LogEntry): string | undefined {
+  static detail(entry: LogEntry): string | undefined {
     const detail = entry.detail;
     if (detail === undefined) return undefined;
     const target = entry.target;
     if (target === undefined || !this.hidesChoice(entry) || target.label.length === 0) return detail;
-    return detail.split(target.label).join(this.marker);
+    return this.redactLabel(detail, target.label);
+  }
+
+  static redactLabel(detail: string, label: string): string {
+    if (detail === label) return this.marker;
+    let result = detail;
+    for (const quote of ['"', "'"]) {
+      result = result.split(`${quote}${label}${quote}`).join(`${quote}${this.marker}${quote}`);
+    }
+    return this.redactDelimited(result, label);
+  }
+
+  static redactDelimited(detail: string, label: string): string {
+    let result = "";
+    let from = 0;
+    while (from <= detail.length) {
+      const at = detail.indexOf(label, from);
+      if (at === -1) {
+        result += detail.slice(from);
+        break;
+      }
+      const before = at === 0 ? "" : detail.charAt(at - 1);
+      const afterAt = at + label.length;
+      const after = afterAt >= detail.length ? "" : detail.charAt(afterAt);
+      const delimited =
+        (before === "" || !LABEL_CONTINUES.test(before)) && (after === "" || !LABEL_CONTINUES.test(after));
+      result += detail.slice(from, at);
+      result += delimited ? this.marker : label;
+      from = afterAt;
+    }
+    return result;
   }
 }
 
 export class ActionLogFile implements ActionLog {
   readonly logFile: string;
-  readonly choices = new ChoiceLog();
 
   constructor(logFile: string) {
     this.logFile = logFile;
@@ -60,10 +92,10 @@ export class ActionLogFile implements ActionLog {
       ok: entry.ok,
     };
     if (entry.action !== undefined) line["action"] = entry.action;
-    const target = this.choices.target(entry);
+    const target = ChoiceLog.target(entry);
     if (target !== undefined) line["target"] = target;
     if (entry.effect !== undefined) line["effect"] = entry.effect;
-    const detail = this.choices.detail(entry);
+    const detail = ChoiceLog.detail(entry);
     if (detail !== undefined) line["detail"] = this.stripDetail(detail);
 
     await mkdir(path.dirname(this.logFile), { recursive: true, mode: 0o700 });

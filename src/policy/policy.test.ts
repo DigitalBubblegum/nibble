@@ -953,6 +953,46 @@ test("a plain link click keeps its current log entry", async () => {
   assert.equal(line.detail, "click Privacy policy");
 });
 
+test("a short choice label leaves status words intact and still redacts the label field", async () => {
+  for (const [label, status] of [
+    ["e", "held"],
+    ["a", "failed"],
+  ] as const) {
+    const { written, line } = await appendAndRead(`choice-short-${label}.jsonl`, {
+      action: "click",
+      target: choiceKey("checkbox", label),
+      effect: "ask",
+      detail: status,
+    });
+    assert.ok(line.target);
+    assert.equal(line.target.role, "checkbox");
+    assert.equal(line.target.label, CHOICE_MARKER);
+    assert.equal(line.detail, status);
+    assert.equal(written.includes(`"label":"${label}"`), false);
+    assert.equal(written.includes(`"label":"${CHOICE_MARKER}"`), true);
+  }
+
+  const quoted = await appendAndRead("choice-quoted-e.jsonl", {
+    action: "click",
+    target: choiceKey("checkbox", "e"),
+    effect: "ask",
+    detail: 'held "e"',
+  });
+  assert.ok(quoted.line.target);
+  assert.equal(quoted.line.target.label, CHOICE_MARKER);
+  assert.equal(quoted.line.detail, `held "${CHOICE_MARKER}"`);
+  assert.equal(quoted.written.includes('"e"'), false);
+
+  const exact = await appendAndRead("choice-exact-e.jsonl", {
+    action: "click",
+    target: choiceKey("checkbox", "e"),
+    detail: "e",
+  });
+  assert.ok(exact.line.target);
+  assert.equal(exact.line.target.label, CHOICE_MARKER);
+  assert.equal(exact.line.detail, CHOICE_MARKER);
+});
+
 test("a log file contains no chosen-answer text", async () => {
   const answers = [
     "MARKER_FILE_CHECKBOX",
