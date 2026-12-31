@@ -475,6 +475,76 @@ exit 1
   });
 });
 
+test("a keychain with no vault key does not get a new key over saved profiles.", async () => {
+  const dir = await tempDir();
+  const bin = await tempDir();
+  const log = path.join(bin, "calls.log");
+  await createVault(dir, new FakeKeyStore(KEY_A)).save("work", login());
+  const before = await readFile(path.join(dir, "work.enc"));
+  const tool = process.platform === "darwin" ? "security" : "secret-tool";
+  const notFound = process.platform === "darwin" ? 44 : 1;
+  await writeFile(
+    path.join(bin, tool),
+    `#!/bin/sh
+printf 'argv:%s\\n' "$*" >> ${JSON.stringify(log)}
+exit ${String(notFound)}
+`,
+    { mode: 0o700 },
+  );
+  await chmod(path.join(bin, tool), 0o700);
+
+  const previousPath = process.env["PATH"] ?? "";
+  await withEnv({ path: `${bin}${path.delimiter}${previousPath}`, clearKey: true }, async () => {
+    const check = (error: unknown): boolean => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /saved profiles already exist/);
+      assertNoSecrets(error, [COOKIE]);
+      return true;
+    };
+    await assert.rejects(() => createVault(dir).load("work"), check);
+    await assert.rejects(() => createVault(dir).save("other", login()), check);
+  });
+
+  const calls = await readFile(log, "utf8");
+  assert.equal(calls.includes("argv:store"), false, "no new key may be stored");
+  assert.equal(calls.includes("argv:-i"), false, "no new key may be stored");
+  assert.deepEqual(await readdir(dir), ["work.enc"]);
+  assert.deepEqual(await readFile(path.join(dir, "work.enc")), before);
+  assert.deepEqual(await createVault(dir, new FakeKeyStore(KEY_A)).load("work"), login());
+});
+
+test("a vault key that the keychain did not keep is refused before any profile is written.", async (t) => {
+  if (process.platform !== "linux") {
+    t.skip("secret-tool store checks are a Linux keychain case");
+    return;
+  }
+  const dir = await tempDir();
+  const bin = await tempDir();
+  await writeSecretTool(
+    bin,
+    `#!/bin/sh
+if [ "$1" = "store" ]; then
+  IFS= read -r key || true
+  exit 0
+fi
+exit 1
+`,
+  );
+  const previousPath = process.env["PATH"] ?? "";
+  await withEnv({ path: `${bin}${path.delimiter}${previousPath}`, clearKey: true }, async () => {
+    await assert.rejects(
+      () => createVault(dir).save("work", login()),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /Could not store the vault key/);
+        assertNoSecrets(error, [COOKIE]);
+        return true;
+      },
+    );
+  });
+  assert.deepEqual(await readdir(dir), []);
+});
+
 test("NIBBLE_KEY is used when secret-tool is installed but the secret service is unavailable.", async (t) => {
   if (process.platform !== "linux") {
     t.skip("secret-tool availability is a Linux keychain case");
