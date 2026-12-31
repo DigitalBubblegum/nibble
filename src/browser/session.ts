@@ -22,6 +22,11 @@ const QUIET_MS = 200;
 const SETTLE_MS = 5_000;
 const POLL_MS = 50;
 const EVALUATE_MS = 500;
+/**
+ * Snapshot roles of boxes that take typed text, the only ones that can hide their characters.
+ * The snapshot reports textboxes and searchboxes as "text".
+ */
+const TEXT_ROLES = new Set(["text", "combobox", "listbox", "spinbutton"]);
 const ACTION_MS = 5_000;
 const GOTO_MS = 30_000;
 const DIALOG_LIMIT = 300;
@@ -469,8 +474,11 @@ export class Session implements BrowserSession {
       throw noMatch(ref, choice.ok ? [] : choice.candidates);
     }
     const label = opened.texts[choice.index] ?? "";
+    // In a multi-select listbox a click toggles, so an option that is already chosen is left alone.
+    const chosen =
+      control.listbox && (await option.getAttribute("aria-selected").catch(() => null)) === "true";
     try {
-      await option.click({ timeout: ACTION_MS });
+      if (!chosen) await option.click({ timeout: ACTION_MS });
     } catch {
       await this.#closeOptions(handle, opened, control.listbox);
       throw new BrowserError(
@@ -501,7 +509,8 @@ export class Session implements BrowserSession {
     element: PageElement,
   ): Promise<{ listbox: boolean; typeable: boolean }> {
     const info = await handle.evaluate(dom.describeControl);
-    if (element.inputType === "password" || info.type === "password") {
+    const hidden = await handle.evaluate(dom.hidesText).catch(() => false);
+    if (element.inputType === "password" || info.type === "password" || hidden) {
       throw new BrowserError(
         `${ref} is a password field. Nibble never opens, reads or types into password fields; leave it to the owner.`,
       );
@@ -762,8 +771,70 @@ export class Session implements BrowserSession {
       throw error;
     }
     await this.#replaceHandles(captured.handles);
-    this.#state = { ...captured.state, messages: [...captured.state.messages, ...dialogs] };
+    const state = await this.#markHiddenText(captured.state, captured.handles, secrets);
+    this.#state = { ...state, messages: [...state.messages, ...dialogs] };
     return this.#state;
+  }
+
+  /**
+   * Marks text boxes that hide their characters as password fields, so the always-deny rule
+   * covers them, and masks what they hold wherever it shows in the state.
+   */
+  async #markHiddenText(
+    state: PageState,
+    handles: Map<Ref, ElementHandle>,
+    secrets: readonly string[],
+  ): Promise<PageState> {
+    // A check that times out counts as hidden, so the always-deny rule fails closed:
+    // a slow page may get a text box or custom picker refused, never a password box filled.
+    const hidden = await Promise.all(
+      state.elements.map(async (element): Promise<{ hides: boolean; filled: boolean }> => {
+        const handle = handles.get(element.ref);
+        if (handle === undefined || element.inputType === "password" || !TEXT_ROLES.has(element.key.role))
+          return { hides: false, filled: false };
+        const found = await withTimeout<boolean | "timeout">(
+          handle.evaluate(dom.hidesText).catch(() => false),
+          EVALUATE_MS,
+          "timeout",
+        );
+        if (found !== true && found !== "timeout") return { hides: false, filled: false };
+        const text = await withTimeout<unknown>(
+          handle.evaluate(dom.fieldValue).catch(() => ""),
+          EVALUATE_MS,
+          "unknown",
+        );
+        return { hides: true, filled: typeof text !== "string" || text.length > 0 };
+      }),
+    );
+    const elements = state.elements.map((element, index): PageElement => {
+      const masked: PageElement = {
+        ...element,
+        key: {
+          ...element.key,
+          label: mask(element.key.label, secrets),
+          frames: element.key.frames.map((frame) => mask(frame, secrets)),
+        },
+      };
+      if (element.key.group !== undefined) masked.key.group = mask(element.key.group, secrets);
+      if (element.value !== undefined) masked.value = mask(element.value, secrets);
+      if (element.options) masked.options = element.options.map((option) => mask(option, secrets));
+      if (element.accept) masked.accept = element.accept.map((item) => mask(item, secrets));
+      const found = hidden[index];
+      if (found?.hides === true) {
+        masked.inputType = "password";
+        if (found.filled || element.value) masked.value = "••••";
+        else delete masked.value;
+      }
+      return masked;
+    });
+    return {
+      ...state,
+      url: mask(state.url, secrets),
+      title: mask(state.title, secrets),
+      content: mask(state.content, secrets),
+      messages: state.messages.map((message) => mask(message, secrets)),
+      elements,
+    };
   }
 
   async #replaceHandles(next: Map<Ref, ElementHandle>): Promise<void> {
