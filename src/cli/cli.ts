@@ -63,7 +63,7 @@ Owner commands:
   takeover <session>                  Open a visible window for a blocked session.
   resume <session>                    Return a blocked session to the agent.
   login <profile> <url>               Open a login window, then save it.
-  watch                               Show waiting sessions; a approve, d deny, t take over, q quit.
+  watch                               Show waiting sessions; n next, a approve, d deny, t take over, q quit.
   stop                                Stop the local daemon.
 
 Options:
@@ -353,17 +353,41 @@ export class Cli {
   private static async watch(io: CliIo, json: boolean): Promise<number> {
     const client = await io.connect();
     io.stdin.setRawMode?.(true);
-    io.stdout.write("Watching. a approve, d deny, t take over, q quit.\n");
+    io.stdout.write("Watching. n next, a approve, d deny, t take over, q quit.\n");
     let current: { session: string; status: "needs-approval" | "blocked"; summary: string } | undefined;
+    let selected = 0;
+    let waiting: { session: string; status: "needs-approval" | "blocked"; summary: string }[] = [];
     let code = 0;
+    const choose = (
+      list: { session: string; status: "needs-approval" | "blocked"; summary: string }[],
+    ): void => {
+      waiting = list;
+      if (list.length === 0) {
+        current = undefined;
+        selected = 0;
+        return;
+      }
+      const kept = current === undefined ? -1 : list.findIndex((item) => item.session === current?.session);
+      selected = kept === -1 ? Math.min(selected, list.length - 1) : kept;
+      current = list[selected];
+    };
     const show = async (): Promise<void> => {
-      const list = await client.owner.pending();
-      current = list[0];
-      if (json) io.stdout.write(`${JSON.stringify(list)}\n`);
-      else if (list.length === 0) io.stdout.write("No sessions waiting.\n");
+      choose(await client.owner.pending());
+      if (json) io.stdout.write(`${JSON.stringify(waiting)}\n`);
+      else if (waiting.length === 0) io.stdout.write("No sessions waiting.\n");
       else {
-        for (const item of list)
-          io.stdout.write(Text.plain(`${item.session} ${item.status} ${item.summary}\n`));
+        for (const [index, item] of waiting.entries()) {
+          io.stdout.write(
+            Text.plain(
+              `${String(index + 1)}/${String(waiting.length)} ${item.session} ${item.status} ${item.summary}\n`,
+            ),
+          );
+        }
+        if (current !== undefined) {
+          io.stdout.write(
+            Text.plain(`selected ${String(selected + 1)}/${String(waiting.length)} ${current.session}\n`),
+          );
+        }
       }
     };
     try {
@@ -376,6 +400,12 @@ export class Cli {
           const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
           for (const key of text) {
             if (key === "q" || key === "\u0003") return code;
+            if (key === "n" && waiting.length > 0) {
+              selected = (selected + 1) % waiting.length;
+              current = waiting[selected];
+              await show();
+              continue;
+            }
             if (current === undefined) continue;
             if (key === "a" && current.status === "needs-approval") {
               await Cli.showApproval(io, client, current.session);
@@ -541,26 +571,45 @@ export class Text {
   }
 
   private static skipEscape(text: string, start: number): number {
+    if (start + 1 >= text.length) return start + 1;
     const next = text.charCodeAt(start + 1);
     if (next === 91) {
-      let index = start + 2;
-      while (index < text.length) {
-        const code = text.charCodeAt(index);
-        index += 1;
-        if (code >= 64 && code <= 126) break;
-      }
-      return index;
+      const end = Text.csiEnd(text, start + 2);
+      return end === -1 ? start + 2 : end;
     }
     if (next === 93) {
-      let index = start + 2;
-      while (index < text.length) {
-        const code = text.charCodeAt(index);
-        if (code === 7) return index + 1;
-        if (code === 27 && text.charCodeAt(index + 1) === 92) return index + 2;
-        index += 1;
-      }
-      return text.length;
+      const end = Text.stringEnd(text, start + 2, true);
+      return end === -1 ? start + 2 : end;
     }
-    return Math.min(text.length, start + 2);
+    if (next === 80 || next === 88 || next === 94 || next === 95) {
+      const end = Text.stringEnd(text, start + 2, false);
+      return end === -1 ? start + 2 : end;
+    }
+    return start + 2;
+  }
+
+  /** End of a CSI sequence, or -1 when it never reaches a final byte. */
+  private static csiEnd(text: string, start: number): number {
+    let index = start;
+    while (index < text.length) {
+      const code = text.charCodeAt(index);
+      if (code >= 64 && code <= 126) return index + 1;
+      if (!((code >= 48 && code <= 63) || (code >= 32 && code <= 47))) return -1;
+      index += 1;
+    }
+    return -1;
+  }
+
+  /** End of OSC/DCS/SOS/PM/APC, or -1 when BEL or ESC \ never arrives. */
+  private static stringEnd(text: string, start: number, bel: boolean): number {
+    let index = start;
+    while (index < text.length) {
+      const code = text.charCodeAt(index);
+      if (bel && code === 7) return index + 1;
+      if (code === 27 && text.charCodeAt(index + 1) === 92) return index + 2;
+      if (code === 27) return -1;
+      index += 1;
+    }
+    return -1;
   }
 }

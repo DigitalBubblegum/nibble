@@ -267,6 +267,51 @@ test("An escape sequence in a page title does not reach the terminal", async () 
   assert.match(stdout, /RED/);
 });
 
+test("an unterminated OSC keeps later fields and Submit, and no raw ESC reaches the output", async () => {
+  const fake = new FakeClient();
+  fake.result = {
+    session: "s000001",
+    status: "ready",
+    text: [
+      "# Apply \u001b]0;stolen title",
+      "http://fixture.test/job-form · browser",
+      'e1 text "First name" *',
+      'e10 button "Submit application"',
+    ].join("\n"),
+  };
+  const { code, stdout } = await run(["open", "http://fixture.test/job-form", "--act"], fake);
+  assert.equal(code, 0);
+  assert.equal(stdout.includes("\u001b"), false);
+  assert.match(stdout, /First name/);
+  assert.match(stdout, /Submit application/);
+});
+
+test("unterminated CSI, DCS and other escapes keep the text after them", async () => {
+  const fake = new FakeClient();
+  const samples = [
+    "\u001b[31;1 999001",
+    "\u001bP1;2|payload 999002",
+    "\u001bXhidden 999003",
+    "\u001b^hidden 999004",
+    "\u001b_secret 999005",
+  ];
+  for (const text of samples) {
+    fake.result = { session: "s000001", status: "ready", text };
+    const { stdout } = await run(["open", "http://fixture.test/"], fake);
+    assert.equal(stdout.includes("\u001b"), false, text);
+    assert.equal(stdout.includes(text.slice(-6)), true, text);
+  }
+  fake.result = {
+    session: "s000001",
+    status: "ready",
+    text: '\u001b[31;1\ne1 text "First name"\n\u001bPxx\ne10 button "Submit application"',
+  };
+  const kept = await run(["open", "http://fixture.test/job-form", "--act"], fake);
+  assert.equal(kept.stdout.includes("\u001b"), false);
+  assert.match(kept.stdout, /First name/);
+  assert.match(kept.stdout, /Submit application/);
+});
+
 test("wrong usage exits 2 and prints the error on stderr", async () => {
   const fake = new FakeClient();
   const missing = await run(["open"], fake);
@@ -427,6 +472,38 @@ test("watch prints waiting sessions and approves with one key", async () => {
   assert.equal(
     fake.calls.some((call) => call.op === "decide"),
     true,
+  );
+});
+
+test("watch with two waiting sessions, press n, then approve, and the second session is approved", async () => {
+  const fake = new FakeClient();
+  fake.pendingList = [
+    { session: "s000001", status: "blocked", summary: "a CAPTCHA on fixture.test" },
+    { session: "s000002", status: "needs-approval", summary: "click Submit application" },
+  ];
+  fake.lookText = '# Apply\nhttp://fixture.test/job-form · browser\ne1 text "First name" = Ada';
+  fake.result = { session: "s000002", status: "ready", text: "Approved." };
+  const watching = run(["watch"], fake, { tty: true, keys: "na" });
+  const finished = await Promise.race([
+    watching,
+    delay(2_000).then(() => {
+      throw new Error("watch did not finish");
+    }),
+  ]);
+  assert.match(finished.stdout, /1\/2/);
+  assert.match(finished.stdout, /2\/2/);
+  assert.match(finished.stdout, /s000001/);
+  assert.match(finished.stdout, /s000002/);
+  const decided = fake.calls.filter((call) => call.op === "decide");
+  assert.equal(decided.length, 1);
+  assert.deepEqual(decided[0]?.input, { session: "s000002", approve: true });
+  assert.equal(
+    fake.pendingList.some((item) => item.session === "s000001"),
+    true,
+  );
+  assert.equal(
+    fake.calls.some((call) => call.op === "takeOver"),
+    false,
   );
 });
 
