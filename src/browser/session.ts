@@ -474,8 +474,11 @@ export class Session implements BrowserSession {
       throw noMatch(ref, choice.ok ? [] : choice.candidates);
     }
     const label = opened.texts[choice.index] ?? "";
+    // In a multi-select listbox a click toggles, so an option that is already chosen is left alone.
+    const chosen =
+      control.listbox && (await option.getAttribute("aria-selected").catch(() => null)) === "true";
     try {
-      await option.click({ timeout: ACTION_MS });
+      if (!chosen) await option.click({ timeout: ACTION_MS });
     } catch {
       await this.#closeOptions(handle, opened, control.listbox);
       throw new BrowserError(
