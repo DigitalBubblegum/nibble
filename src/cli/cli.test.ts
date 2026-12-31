@@ -1,0 +1,509 @@
+/** CLI tests: fakes for the daemon, plus a local fixture run for job-form. */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import type { Action, AgentApi, OwnerApi, ParamValue, Recipe, Result, SessionStatus } from "../contracts.ts";
+import { DaemonClient } from "../daemon/index.ts";
+import { startFixtureServer } from "../../test/support/fixture-server.ts";
+import { Cli, type CliClient, type CliIo } from "./cli.ts";
+
+const COMMANDS = [
+  "open",
+  "act",
+  "look",
+  "finish",
+  "replay",
+  "sessions",
+  "recipes",
+  "pending",
+  "approve",
+  "deny",
+  "takeover",
+  "resume",
+  "login",
+  "watch",
+  "stop",
+] as const;
+
+class Memory {
+  readonly chunks: string[] = [];
+  isTTY = false;
+  write(chunk: string): void {
+    this.chunks.push(chunk);
+  }
+  text(): string {
+    return this.chunks.join("");
+  }
+}
+
+class FakeClient implements CliClient {
+  readonly calls: { op: string; input: unknown }[] = [];
+  result: Result = { session: "s000001", status: "ready", text: "# Page\nhello" };
+  sessionList: Pick<Result, "session" | "status">[] = [{ session: "s000001", status: "ready" }];
+  recipeList: Pick<Recipe, "name" | "startUrl" | "params">[] = [
+    { name: "job-form", startUrl: "http://fixture.test/job-form", params: { first: "First name" } },
+  ];
+  pendingList: { session: string; status: "needs-approval" | "blocked"; summary: string }[] = [];
+  lookText = '# Apply\nhttp://fixture.test/job-form · browser\ne1 text "First name" = Ada';
+  closed = 0;
+  stopped = 0;
+  readonly agent: AgentApi;
+  readonly owner: OwnerApi;
+
+  constructor() {
+    const record =
+      (op: string) =>
+      (input: unknown): Promise<Result> => {
+        this.calls.push({ op, input });
+        return Promise.resolve(this.result);
+      };
+    this.agent = {
+      open: record("open"),
+      act: record("act"),
+      look: (input) => {
+        this.calls.push({ op: "look", input });
+        return Promise.resolve({ ...this.result, text: this.lookText });
+      },
+      finish: record("finish"),
+      replay: record("replay"),
+      sessions: () => {
+        this.calls.push({ op: "sessions", input: {} });
+        return Promise.resolve(this.sessionList);
+      },
+      recipes: () => {
+        this.calls.push({ op: "recipes", input: {} });
+        return Promise.resolve(this.recipeList);
+      },
+    };
+    this.owner = {
+      pending: () => {
+        this.calls.push({ op: "pending", input: {} });
+        return Promise.resolve(this.pendingList);
+      },
+      decide: (input) => {
+        this.pendingList = this.pendingList.filter((item) => item.session !== input.session);
+        return record("decide")(input);
+      },
+      takeOver: (input) => {
+        this.calls.push({ op: "takeOver", input });
+        return Promise.resolve();
+      },
+      resume: record("resume"),
+      login: (input) => {
+        this.calls.push({ op: "login", input });
+        return Promise.resolve();
+      },
+      loginDone: (input) => {
+        this.calls.push({ op: "loginDone", input });
+        return Promise.resolve();
+      },
+    };
+  }
+
+  stop(): Promise<void> {
+    this.stopped += 1;
+    this.calls.push({ op: "stop", input: {} });
+    return Promise.resolve();
+  }
+
+  close(): Promise<void> {
+    this.closed += 1;
+    return Promise.resolve();
+  }
+}
+
+function ioFor(
+  fake: FakeClient,
+  options: { tty?: boolean; stdin?: string; keys?: string } = {},
+): CliIo & { out: Memory; err: Memory } {
+  const out = new Memory();
+  const err = new Memory();
+  const tty = options.tty === true;
+  out.isTTY = tty;
+  const stdinText = options.keys ?? options.stdin ?? "";
+  const stdin = Readable.from(stdinText === "" ? [] : [stdinText]) as Readable & {
+    isTTY?: boolean;
+    setRawMode?: (mode: boolean) => void;
+  };
+  stdin.isTTY = tty;
+  stdin.setRawMode = () => undefined;
+  return {
+    stdin,
+    stdout: out,
+    stderr: err,
+    connect: () => Promise.resolve(fake),
+    readStdin: () => Promise.resolve(options.stdin ?? ""),
+    readLine: () => Promise.resolve(options.stdin ?? ""),
+    out,
+    err,
+  };
+}
+
+async function run(
+  argv: string[],
+  fake: FakeClient,
+  options: { tty?: boolean; stdin?: string; keys?: string } = {},
+): Promise<{ code: number; stdout: string; stderr: string; io: ReturnType<typeof ioFor> }> {
+  const io = ioFor(fake, options);
+  const code = await Cli.run(argv, io);
+  return { code, stdout: io.out.text(), stderr: io.err.text(), io };
+}
+
+function spawnCli(
+  args: string[],
+  options: { env?: NodeJS.ProcessEnv; stdin?: string; timeoutMs?: number } = {},
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["src/cli/index.ts", ...args], {
+      env: { ...process.env, ...options.env },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`cli timed out: ${args.join(" ")}`));
+    }, options.timeoutMs ?? 15_000);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code: code ?? 1, stdout, stderr });
+    });
+    if (options.stdin !== undefined) child.stdin.end(options.stdin);
+    else child.stdin.end();
+  });
+}
+
+function refOf(text: string, label: string): string {
+  for (const line of text.split("\n")) {
+    const match = /^(?:\+ )?(e\d+) \S+ "([^"]*)"/.exec(line);
+    if (match?.[2] === label && match[1] !== undefined) return match[1];
+  }
+  assert.fail(`no element "${label}" in:\n${text}`);
+}
+
+function sessionOf(text: string): string {
+  const match = /\b(s[0-9a-f]{6})\b/.exec(text);
+  if (match?.[1] === undefined) assert.fail(`no session id in:\n${text}`);
+  return match[1];
+}
+
+test("--help documents every command", async () => {
+  const fake = new FakeClient();
+  const { code, stdout, stderr } = await run(["--help"], fake);
+  assert.equal(code, 0, stderr);
+  for (const command of COMMANDS) {
+    assert.equal(stdout.includes(command), true, `help lists ${command}`);
+  }
+  assert.equal(fake.calls.length, 0);
+  const spawned = await spawnCli(["--help"]);
+  assert.equal(spawned.code, 0, spawned.stderr);
+  for (const command of COMMANDS) {
+    assert.equal(spawned.stdout.includes(command), true, `help lists ${command}`);
+  }
+});
+
+test("approve with piped input is refused", async () => {
+  const spawned = await spawnCli(["approve", "s000001"], { stdin: "yes\n" });
+  assert.notEqual(spawned.code, 0);
+  assert.match(spawned.stderr, /interactive terminal/i);
+  assert.equal(spawned.stdout, "");
+
+  const fake = new FakeClient();
+  const piped = await run(["approve", "s000001"], fake, { tty: false, stdin: "yes\n" });
+  assert.notEqual(piped.code, 0);
+  assert.match(piped.stderr, /interactive terminal/i);
+  assert.equal(
+    fake.calls.some((call) => call.op === "decide"),
+    false,
+  );
+});
+
+test("Every status gives the documented exit code", async () => {
+  const cases: { status: SessionStatus; code: number }[] = [
+    { status: "ready", code: 0 },
+    { status: "finished", code: 0 },
+    { status: "failed", code: 1 },
+    { status: "needs-approval", code: 3 },
+    { status: "blocked", code: 3 },
+  ];
+  for (const item of cases) {
+    const fake = new FakeClient();
+    fake.result = { session: "s000001", status: item.status, text: `status ${item.status}` };
+    const { code, stdout } = await run(["look", "s000001"], fake);
+    assert.equal(code, item.code, item.status);
+    assert.equal(stdout.includes(item.status), true, item.status);
+  }
+});
+
+test("An escape sequence in a page title does not reach the terminal", async () => {
+  const fake = new FakeClient();
+  fake.result = {
+    session: "s000001",
+    status: "ready",
+    text: "# Title \u001b[31mRED\u001b[0m\nhttp://fixture.test/\nbody",
+  };
+  const { code, stdout } = await run(["open", "http://fixture.test/"], fake);
+  assert.equal(code, 0);
+  assert.equal(stdout.includes("\u001b"), false);
+  assert.equal(stdout.includes("\u001b[31m"), false);
+  assert.match(stdout, /Title/);
+  assert.match(stdout, /RED/);
+});
+
+test("wrong usage exits 2 and prints the error on stderr", async () => {
+  const fake = new FakeClient();
+  const missing = await run(["open"], fake);
+  assert.equal(missing.code, 2);
+  assert.match(missing.stderr, /url|usage|open/i);
+  assert.equal(missing.stdout, "");
+  const unknown = await run(["explode"], fake);
+  assert.equal(unknown.code, 2);
+  assert.equal(fake.calls.length, 0);
+});
+
+test("results print as markdown and --json prints the raw result", async () => {
+  const fake = new FakeClient();
+  fake.result = { session: "s000001", status: "ready", text: "# Hello\nworld" };
+  const markdown = await run(["open", "http://fixture.test/"], fake);
+  assert.equal(markdown.code, 0);
+  assert.match(markdown.stdout, /s000001/);
+  assert.match(markdown.stdout, /# Hello/);
+  assert.equal(markdown.stdout.includes("{"), false);
+
+  const json = await run(["--json", "open", "http://fixture.test/"], fake);
+  assert.equal(json.code, 0);
+  const parsed = JSON.parse(json.stdout) as Result;
+  assert.deepEqual(parsed, fake.result);
+});
+
+test("open, act, look, finish, replay, sessions and recipes call the agent API", async () => {
+  const fake = new FakeClient();
+  await run(["open", "http://fixture.test/job-form", "--act", "--profile", "work"], fake);
+  assert.deepEqual(fake.calls.at(-1), {
+    op: "open",
+    input: { url: "http://fixture.test/job-form", mode: "act", profile: "work" },
+  });
+
+  const actions: Action[] = [{ kind: "click", ref: "e10" }];
+  await run(["act", "s000001", JSON.stringify(actions)], fake);
+  assert.deepEqual(fake.calls.at(-1), { op: "act", input: { session: "s000001", actions } });
+
+  await run(["act", "s000001", "-"], fake, { stdin: JSON.stringify(actions) });
+  assert.deepEqual(fake.calls.at(-1), { op: "act", input: { session: "s000001", actions } });
+
+  await run(["look", "s000001", "--ref", "e4", "--filter", "can", "--cursor", "c"], fake);
+  assert.deepEqual(fake.calls.at(-1), {
+    op: "look",
+    input: { session: "s000001", ref: "e4", filter: "can", cursor: "c" },
+  });
+
+  await run(["finish", "s000001", "--failed", "--recipe", "job-form"], fake);
+  assert.deepEqual(fake.calls.at(-1), {
+    op: "finish",
+    input: { session: "s000001", success: false, recipe: "job-form" },
+  });
+
+  const params: Record<string, ParamValue> = { first: "Ada" };
+  const dir = await mkdtemp(join(tmpdir(), "nibble-cli-params-"));
+  try {
+    const file = join(dir, "params.json");
+    await writeFile(file, JSON.stringify(params));
+    await run(["replay", "job-form", "--params", file, "--url", "http://fixture.test/job-form"], fake);
+    assert.deepEqual(fake.calls.at(-1), {
+      op: "replay",
+      input: { recipe: "job-form", params, url: "http://fixture.test/job-form" },
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+
+  await run(["replay", "job-form", "--params", "-"], fake, { stdin: JSON.stringify(params) });
+  assert.deepEqual(fake.calls.at(-1), { op: "replay", input: { recipe: "job-form", params } });
+
+  const sessions = await run(["sessions"], fake);
+  assert.match(sessions.stdout, /s000001/);
+  const recipes = await run(["recipes"], fake);
+  assert.match(recipes.stdout, /job-form/);
+});
+
+test("owner commands that act need a terminal; pending does not", async () => {
+  const fake = new FakeClient();
+  fake.pendingList = [{ session: "s000001", status: "needs-approval", summary: "click Submit" }];
+  const pending = await run(["pending"], fake, { tty: false });
+  assert.equal(pending.code, 0);
+  assert.match(pending.stdout, /s000001/);
+  assert.match(pending.stdout, /click Submit/);
+
+  for (const argv of [
+    ["deny", "s000001"],
+    ["takeover", "s000001"],
+    ["resume", "s000001"],
+    ["login", "work", "http://fixture.test/login"],
+    ["watch"],
+    ["stop"],
+  ]) {
+    const refused = await run(argv, fake, { tty: false });
+    assert.notEqual(refused.code, 0, argv.join(" "));
+    assert.match(refused.stderr, /interactive terminal/i);
+  }
+});
+
+test("approve shows the site, the action and the form values first", async () => {
+  const fake = new FakeClient();
+  fake.pendingList = [{ session: "s000001", status: "needs-approval", summary: "click Submit application" }];
+  fake.lookText = '# Apply\nhttp://fixture.test/job-form · browser\ne1 text "First name" = Ada';
+  fake.result = { session: "s000001", status: "ready", text: "Approved." };
+  const { code, stdout } = await run(["approve", "s000001"], fake, { tty: true });
+  assert.equal(code, 0);
+  assert.match(stdout, /fixture\.test/);
+  assert.match(stdout, /Submit application/);
+  assert.match(stdout, /Ada/);
+  const decideAt = fake.calls.findIndex((call) => call.op === "decide");
+  const lookAt = fake.calls.findIndex((call) => call.op === "look");
+  assert.ok(lookAt !== -1 && decideAt !== -1 && lookAt < decideAt);
+  assert.deepEqual(fake.calls[decideAt]?.input, { session: "s000001", approve: true });
+});
+
+test("deny, takeover, resume, login and stop call the owner API", async () => {
+  const fake = new FakeClient();
+  fake.result = { session: "s000001", status: "ready", text: "Denied." };
+  await run(["deny", "s000001"], fake, { tty: true });
+  assert.deepEqual(fake.calls.find((call) => call.op === "decide")?.input, {
+    session: "s000001",
+    approve: false,
+  });
+
+  await run(["takeover", "s000001"], fake, { tty: true });
+  assert.deepEqual(fake.calls.find((call) => call.op === "takeOver")?.input, { session: "s000001" });
+
+  await run(["resume", "s000001"], fake, { tty: true });
+  assert.equal(
+    fake.calls.some((call) => call.op === "resume"),
+    true,
+  );
+
+  await run(["login", "work", "http://fixture.test/login"], fake, { tty: true, stdin: "\n" });
+  assert.deepEqual(fake.calls.find((call) => call.op === "login")?.input, {
+    profile: "work",
+    url: "http://fixture.test/login",
+  });
+  assert.deepEqual(fake.calls.find((call) => call.op === "loginDone")?.input, { profile: "work" });
+
+  await run(["stop"], fake, { tty: true });
+  assert.equal(fake.stopped, 1);
+});
+
+test("watch prints waiting sessions and approves with one key", async () => {
+  const fake = new FakeClient();
+  fake.pendingList = [{ session: "s000001", status: "needs-approval", summary: "click Submit application" }];
+  fake.lookText = '# Apply\nhttp://fixture.test/job-form · browser\ne1 text "First name" = Ada';
+  fake.result = { session: "s000001", status: "ready", text: "Approved." };
+  const watching = run(["watch"], fake, { tty: true, keys: "a" });
+  const finished = await Promise.race([
+    watching,
+    delay(2_000).then(() => {
+      throw new Error("watch did not finish");
+    }),
+  ]);
+  assert.match(finished.stdout, /s000001/);
+  assert.match(finished.stdout, /Submit application/);
+  assert.equal(
+    fake.calls.some((call) => call.op === "decide"),
+    true,
+  );
+});
+
+test("a thrown failure prints on stderr and does not echo typed values", async () => {
+  const fake = new FakeClient();
+  fake.agent.act = () => Promise.reject(new Error("Action 1 failed. Look at the page and retry."));
+  const secret = "MARKER-cli-secret-value";
+  const { code, stdout, stderr } = await run(
+    ["act", "s000001", JSON.stringify([{ kind: "fill", ref: "e1", value: secret }])],
+    fake,
+  );
+  assert.equal(code, 1);
+  assert.match(stderr, /failed/i);
+  assert.equal(stdout.includes(secret), false);
+  assert.equal(stderr.includes(secret), false);
+});
+
+test(
+  "A shell script completes job-form as far as approval, and its exit code is 3",
+  { timeout: 90_000 },
+  async () => {
+    const server = await startFixtureServer();
+    const home = await mkdtemp(join(tmpdir(), "nibble-cli-home-"));
+    const runtime = join(home, "run");
+    const resume = join(home, "resume.pdf");
+    await mkdir(join(home, ".config", "nibble"), { recursive: true });
+    await writeFile(resume, "%PDF-1.4 fake resume\n");
+    await writeFile(
+      join(home, ".config", "nibble", "security.json"),
+      JSON.stringify({
+        approval: "final",
+        allowPrivateHosts: [server.host],
+        uploadRoots: [home],
+      }),
+    );
+    const env = {
+      HOME: home,
+      NIBBLE_RUNTIME_DIR: runtime,
+      PLAYWRIGHT_BROWSERS_PATH:
+        process.env["PLAYWRIGHT_BROWSERS_PATH"] ?? join(homedir(), ".cache", "ms-playwright"),
+    };
+    const cli = (args: string[], stdin?: string) =>
+      spawnCli(args, { env, timeoutMs: 60_000, ...(stdin === undefined ? {} : { stdin }) });
+    try {
+      const opened = await cli(["open", server.url("job-form"), "--act"]);
+      assert.equal(opened.code, 0, opened.stderr + opened.stdout);
+      const session = sessionOf(opened.stdout);
+      const fills: Action[] = [
+        { kind: "fill", ref: refOf(opened.stdout, "First name"), value: "Ada" },
+        { kind: "fill", ref: refOf(opened.stdout, "Last name"), value: "Example" },
+        { kind: "fill", ref: refOf(opened.stdout, "Email"), value: "ada@example.test" },
+        { kind: "upload", ref: refOf(opened.stdout, "Resume"), path: resume },
+        { kind: "select", ref: refOf(opened.stdout, "Country"), values: ["India"] },
+        { kind: "select", ref: refOf(opened.stdout, "School"), values: ["Example University"] },
+        { kind: "select", ref: refOf(opened.stdout, "Do you need visa sponsorship?"), values: ["No"] },
+        { kind: "fill", ref: refOf(opened.stdout, "Why do you want to work here?"), value: "Tides" },
+        { kind: "fill", ref: refOf(opened.stdout, "Salary expectation"), value: "100" },
+      ];
+      const filled = await cli(["act", session, JSON.stringify(fills)]);
+      assert.equal(filled.code, 0, filled.stderr + filled.stdout);
+      const page = filled.stdout === "" ? opened.stdout : `${opened.stdout}\n${filled.stdout}`;
+      const held = await cli([
+        "act",
+        session,
+        JSON.stringify([{ kind: "click", ref: refOf(page, "Submit application") }]),
+      ]);
+      assert.equal(held.code, 3, held.stderr + held.stdout);
+      assert.equal(
+        server.submissions.some((item) => item.form === "job-form"),
+        false,
+      );
+    } finally {
+      const daemon = new DaemonClient({ dir: runtime, start: false, timeoutMs: 1_000 });
+      await daemon.stop().catch(() => undefined);
+      await daemon.close().catch(() => undefined);
+      await server.close();
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);
