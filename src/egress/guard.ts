@@ -3,6 +3,7 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
+import { domainToASCII } from "node:url";
 import type { Egress, Rules, StartEgress } from "../contracts.ts";
 import { Addresses } from "./address.ts";
 import { LoopbackProxy } from "./proxy.ts";
@@ -35,7 +36,7 @@ export class Guard implements Egress {
     proxy: LoopbackProxy,
     password: string,
   ) {
-    this.#denyDomains = rules.denyDomains.map((domain) => Guard.#normalizeHost(domain));
+    this.#denyDomains = rules.denyDomains.map((domain) => Guard.#normalizeDenyDomain(domain));
     this.#allowPrivateHosts = new Set(rules.allowPrivateHosts.map((entry) => entry.toLowerCase()));
     this.#lookup = lookup;
     this.#proxy = proxy;
@@ -59,9 +60,14 @@ export class Guard implements Egress {
       password,
       user: "nibble",
     });
-    const guard = new Guard(rules, lookup, proxy, password);
-    guardRef.current = guard;
-    return guard;
+    try {
+      const guard = new Guard(rules, lookup, proxy, password);
+      guardRef.current = guard;
+      return guard;
+    } catch (error) {
+      await proxy.close();
+      throw error;
+    }
   }
 
   authorize(header: string | undefined): boolean {
@@ -139,7 +145,20 @@ export class Guard implements Egress {
     if (host === "") {
       throw new Error("Refused host: invalid hostname. Pass a valid host.");
     }
-    return host;
+    if (isIP(host) !== 0) return host;
+    const ascii = domainToASCII(host);
+    if (ascii === "") {
+      throw new Error("Refused host: invalid hostname. Pass a valid host.");
+    }
+    return ascii.toLowerCase();
+  }
+
+  static #normalizeDenyDomain(domain: string): string {
+    try {
+      return Guard.#normalizeHost(domain);
+    } catch {
+      throw new Error("Invalid denyDomains entry. Use a valid domain name and start egress again.");
+    }
   }
 
   static #parseHttpUrl(url: string): URL {

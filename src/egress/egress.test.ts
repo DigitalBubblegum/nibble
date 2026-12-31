@@ -356,6 +356,265 @@ test("a denied subdomain is refused", async () => {
   }
 });
 
+test("a unicode denyDomains entry refuses the unicode host on fetch", async () => {
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const port = fixture.host.split(":")[1];
+  const host = `bücher.de:${String(port)}`;
+  const allowed = [`bücher.de:${String(port)}`, `xn--bcher-kva.de:${String(port)}`];
+  const egress = await startEgressWithLookup(
+    { denyDomains: ["bücher.de"], allowPrivateHosts: allowed },
+    lookup,
+  );
+  try {
+    const message = await refused(egress, `http://${host}/article`);
+    assert.match(message, /denyDomains/);
+    assert.doesNotMatch(message, /Request to .* failed/);
+  } finally {
+    await egress.close();
+  }
+});
+
+test("a unicode denyDomains entry refuses the punycode host on fetch", async () => {
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const port = fixture.host.split(":")[1];
+  const host = `xn--bcher-kva.de:${String(port)}`;
+  const egress = await startEgressWithLookup(
+    { denyDomains: ["bücher.de"], allowPrivateHosts: [host] },
+    lookup,
+  );
+  try {
+    const message = await refused(egress, `http://${host}/article`);
+    assert.match(message, /denyDomains/);
+    assert.doesNotMatch(message, /Request to .* failed/);
+  } finally {
+    await egress.close();
+  }
+});
+
+test("a unicode denyDomains entry refuses an uppercase subdomain with trailing dots on fetch", async () => {
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const port = fixture.host.split(":")[1];
+  const host = `www.BÜCHER.DE..:${String(port)}`;
+  const allowed = [
+    `www.bücher.de:${String(port)}`,
+    `www.xn--bcher-kva.de:${String(port)}`,
+    `www.xn--bcher-kva.de..:${String(port)}`,
+  ];
+  const egress = await startEgressWithLookup(
+    { denyDomains: ["bücher.de"], allowPrivateHosts: allowed },
+    lookup,
+  );
+  try {
+    const message = await refused(egress, `http://${host}/article`);
+    assert.match(message, /denyDomains/);
+    assert.doesNotMatch(message, /Request to .* failed/);
+  } finally {
+    await egress.close();
+  }
+});
+
+test("a punycode denyDomains entry refuses the unicode host on fetch", async () => {
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const port = fixture.host.split(":")[1];
+  const host = `bücher.de:${String(port)}`;
+  const allowed = [`bücher.de:${String(port)}`, `xn--bcher-kva.de:${String(port)}`];
+  const egress = await startEgressWithLookup(
+    { denyDomains: ["xn--bcher-kva.de"], allowPrivateHosts: allowed },
+    lookup,
+  );
+  try {
+    const message = await refused(egress, `http://${host}/article`);
+    assert.match(message, /denyDomains/);
+    assert.doesNotMatch(message, /Request to .* failed/);
+  } finally {
+    await egress.close();
+  }
+});
+
+test("a unicode denyDomains entry refuses the punycode host on the HTTP proxy", async () => {
+  let hits = 0;
+  const target = await listen((_request, response) => {
+    hits += 1;
+    response.writeHead(200).end("reached");
+  });
+  const port = String(target.port);
+  const host = `xn--bcher-kva.de:${port}`;
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const egress = await startEgressWithLookup(
+    { denyDomains: ["bücher.de"], allowPrivateHosts: [host] },
+    lookup,
+  );
+  try {
+    const result = await proxyRequest(egress.proxyUrl, `http://${host}/`, {
+      "Proxy-Authorization": proxyAuth(egress.proxyUrl),
+    });
+    assert.equal(result.status, 403);
+    assert.match(result.body, /denyDomains/);
+    assert.equal(hits, 0);
+  } finally {
+    await egress.close();
+    await target.close();
+  }
+});
+
+test("a unicode denyDomains entry refuses an uppercase subdomain with trailing dots on the HTTP proxy", async () => {
+  let hits = 0;
+  const target = await listen((_request, response) => {
+    hits += 1;
+    response.writeHead(200).end("reached");
+  });
+  const port = String(target.port);
+  const allowed = [`www.xn--bcher-kva.de:${port}`, `www.xn--bcher-kva.de..:${port}`];
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const egress = await startEgressWithLookup(
+    { denyDomains: ["bücher.de"], allowPrivateHosts: allowed },
+    lookup,
+  );
+  try {
+    const result = await proxyRequest(egress.proxyUrl, `http://WWW.XN--BCHER-KVA.DE..:${port}/`, {
+      "Proxy-Authorization": proxyAuth(egress.proxyUrl),
+    });
+    assert.equal(result.status, 403);
+    assert.match(result.body, /denyDomains/);
+    assert.equal(hits, 0);
+  } finally {
+    await egress.close();
+    await target.close();
+  }
+});
+
+test("a punycode denyDomains entry refuses the punycode host on the HTTP proxy", async () => {
+  let hits = 0;
+  const target = await listen((_request, response) => {
+    hits += 1;
+    response.writeHead(200).end("reached");
+  });
+  const port = String(target.port);
+  const host = `xn--bcher-kva.de:${port}`;
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const egress = await startEgressWithLookup(
+    { denyDomains: ["xn--bcher-kva.de"], allowPrivateHosts: [host] },
+    lookup,
+  );
+  try {
+    const result = await proxyRequest(egress.proxyUrl, `http://${host}/`, {
+      "Proxy-Authorization": proxyAuth(egress.proxyUrl),
+    });
+    assert.equal(result.status, 403);
+    assert.match(result.body, /denyDomains/);
+    assert.equal(hits, 0);
+  } finally {
+    await egress.close();
+    await target.close();
+  }
+});
+
+test("a unicode denyDomains entry refuses the punycode host on CONNECT", async () => {
+  let hits = 0;
+  const target = await listen((_request, response) => {
+    hits += 1;
+    response.writeHead(200).end("reached");
+  });
+  const port = String(target.port);
+  const host = `xn--bcher-kva.de:${port}`;
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const egress = await startEgressWithLookup(
+    { denyDomains: ["bücher.de"], allowPrivateHosts: [host] },
+    lookup,
+  );
+  try {
+    const tunnel = await connectThroughProxy(egress.proxyUrl, host, {
+      "Proxy-Authorization": proxyAuth(egress.proxyUrl),
+    });
+    assert.equal(tunnel.status, 403);
+    tunnel.socket.destroy();
+    assert.equal(hits, 0);
+  } finally {
+    await egress.close();
+    await target.close();
+  }
+});
+
+test("a unicode denyDomains entry refuses an uppercase subdomain with trailing dots on CONNECT", async () => {
+  let hits = 0;
+  const target = await listen((_request, response) => {
+    hits += 1;
+    response.writeHead(200).end("reached");
+  });
+  const port = String(target.port);
+  const allowed = [`www.xn--bcher-kva.de:${port}`, `www.xn--bcher-kva.de..:${port}`];
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const egress = await startEgressWithLookup(
+    { denyDomains: ["bücher.de"], allowPrivateHosts: allowed },
+    lookup,
+  );
+  try {
+    const tunnel = await connectThroughProxy(egress.proxyUrl, `WWW.XN--BCHER-KVA.DE..:${port}`, {
+      "Proxy-Authorization": proxyAuth(egress.proxyUrl),
+    });
+    assert.equal(tunnel.status, 403);
+    tunnel.socket.destroy();
+    assert.equal(hits, 0);
+  } finally {
+    await egress.close();
+    await target.close();
+  }
+});
+
+test("a punycode denyDomains entry refuses the punycode host on CONNECT", async () => {
+  let hits = 0;
+  const target = await listen((_request, response) => {
+    hits += 1;
+    response.writeHead(200).end("reached");
+  });
+  const port = String(target.port);
+  const host = `xn--bcher-kva.de:${port}`;
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const egress = await startEgressWithLookup(
+    { denyDomains: ["xn--bcher-kva.de"], allowPrivateHosts: [host] },
+    lookup,
+  );
+  try {
+    const tunnel = await connectThroughProxy(egress.proxyUrl, host, {
+      "Proxy-Authorization": proxyAuth(egress.proxyUrl),
+    });
+    assert.equal(tunnel.status, 403);
+    tunnel.socket.destroy();
+    assert.equal(hits, 0);
+  } finally {
+    await egress.close();
+    await target.close();
+  }
+});
+
+test("a unicode denyDomains entry still allows a lookalike host", async () => {
+  const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+  const port = fixture.host.split(":")[1];
+  const host = `notbücher.de:${String(port)}`;
+  const allowed = [`notbücher.de:${String(port)}`, `xn--notbcher-95a.de:${String(port)}`];
+  const egress = await startEgressWithLookup(
+    { denyDomains: ["bücher.de"], allowPrivateHosts: allowed },
+    lookup,
+  );
+  try {
+    const response = await egress.fetch(`http://${host}/article`);
+    assert.equal(response.status, 200);
+  } finally {
+    await egress.close();
+  }
+});
+
+test("a denyDomains entry that cannot be converted to ASCII is rejected", async () => {
+  let started: Egress | undefined;
+  try {
+    await assert.rejects(async () => {
+      started = await startEgress({ denyDomains: ["a b.com"], allowPrivateHosts: [] });
+    }, /denyDomains|invalid|domain/i);
+  } finally {
+    await started?.close();
+  }
+});
+
 test("a lookalike such as notexample.com is not refused", async () => {
   const lookup: Lookup = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
   const port = fixture.host.split(":")[1];
