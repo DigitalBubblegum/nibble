@@ -236,16 +236,17 @@ export class Recorder {
       return { kind: "goto", url: this.urls.stripQuery(action.url) };
     }
     const target = this.requireTarget(step);
+    const key = this.choices.keyOf(target);
     if (action.kind === "click") {
-      if (!this.choices.isAnswer(target.role)) return { kind: "click", target };
+      if (!this.choices.isAnswer(target.role)) return { kind: "click", target: key };
       const param = this.choices.addParam(target, params, taken);
       return { kind: "click", target: this.choices.blank(target), param };
     }
-    if (action.kind === "press") return { kind: "press", target, key: action.key };
-    const param = this.names.uniqueParam(this.names.paramFromLabel(target.label), taken);
+    if (action.kind === "press") return { kind: "press", target: key, key: action.key };
+    const param = this.names.uniqueParam(this.names.paramFromLabel(key.label), taken);
     taken.add(param);
-    params[param] = target.label;
-    return { kind: action.kind, target, param };
+    params[param] = key.label;
+    return { kind: action.kind, target: key, param };
   }
 
   private requireTarget(step: PerformedStep): ElementKey {

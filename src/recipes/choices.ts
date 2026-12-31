@@ -92,7 +92,7 @@ export class RecipeChoices {
     return option;
   }
 
-  private keyOf(target: ElementKey): ElementKey {
+  keyOf(target: ElementKey): ElementKey {
     const key: ElementKey = {
       role: target.role,
       label: target.label,
@@ -107,8 +107,13 @@ export class RecipeChoices {
   private optionsOf(target: ElementKey): readonly string[] | undefined {
     if (!("options" in target)) return undefined;
     const options = (target as ElementKey & { options?: unknown }).options;
-    if (!Array.isArray(options) || options.some((item) => typeof item !== "string")) return undefined;
-    return options;
+    if (!Array.isArray(options)) return undefined;
+    const labels: string[] = [];
+    for (const item of options) {
+      if (typeof item !== "string") return undefined;
+      labels.push(item);
+    }
+    return labels;
   }
 
   private sameRadioGroup(target: ElementKey, element: PageElement): boolean {
