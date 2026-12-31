@@ -36,6 +36,23 @@ function estimatedTokens(text: string): number {
   return text.length / 4;
 }
 
+function sessionOf(text: string): string {
+  for (const line of text.split("\n")) {
+    const match = /^session (s[0-9a-f]{6}) · /.exec(line);
+    if (match?.[1] !== undefined) return match[1];
+  }
+  assert.fail(`no engine session header in:\n${text}`);
+}
+
+function engineHeaders(text: string): string[] {
+  return text.split("\n").filter((line) => /^session s[0-9a-f]{6} · /.test(line));
+}
+
+function assertEngineHeaderOnly(text: string): void {
+  assert.equal(engineHeaders(text).length, 1, text);
+  assert.doesNotMatch(text, /^Session s[0-9a-f]{6} is /m);
+}
+
 function refOf(text: string, label: string): string {
   for (const line of text.split("\n")) {
     const match = /^(?:\+ )?(e\d+) \S+ "([^"]*)"/.exec(line);
@@ -330,9 +347,8 @@ test("An MCP test client completes job-form as far as approval", { timeout: 60_0
     });
     assert.equal(isError(opened), false, textOf(opened));
     const page = textOf(opened);
-    assert.match(page, /Session s[0-9a-f]{6} is ready/);
-    const session = /Session (s[0-9a-f]{6}) is /.exec(page)?.[1];
-    assert.ok(session);
+    assert.match(page, /^session s[0-9a-f]{6} · ready/m);
+    const session = sessionOf(page);
     const actions: Action[] = [
       { kind: "fill", ref: refOf(page, "First name"), value: "Ada" },
       { kind: "fill", ref: refOf(page, "Last name"), value: "Example" },
@@ -348,7 +364,7 @@ test("An MCP test client completes job-form as far as approval", { timeout: 60_0
     const held = await mcp.client.callTool({ name: "act", arguments: { session, actions } });
     const heldText = textOf(held);
     assert.match(heldText, /needs-approval|Waiting for the owner to approve/);
-    assert.match(heldText, /Session s[0-9a-f]{6} is /);
+    assert.match(heldText, /^session s[0-9a-f]{6} · needs-approval/m);
     assert.equal(
       fixtures.submissions.find((item) => item.fields["first_name"]?.[0] === "Ada"),
       undefined,
@@ -471,8 +487,7 @@ test(
       });
       const opened = (await waitFor(2)) as { result?: { content?: { text?: string }[] } };
       const page = opened.result?.content?.[0]?.text ?? "";
-      const session = /Session (s[0-9a-f]{6}) is /.exec(page)?.[1];
-      assert.ok(session, page);
+      const session = sessionOf(page);
       send({
         jsonrpc: "2.0",
         id: 3,
@@ -512,8 +527,7 @@ test(
         arguments: { url: fixtures.url("job-form"), mode: "act" },
       });
       const page = textOf(opened);
-      const session = /Session (s[0-9a-f]{6}) is /.exec(page)?.[1];
-      assert.ok(session, page);
+      const session = sessionOf(page);
       const probe = new DaemonClient({ dir: runtime, start: false });
       await probe.ready();
       const pid = probe.daemonPid;
@@ -588,8 +602,7 @@ test("a failed action and a denied action return tool errors", { timeout: 60_000
       arguments: { url: fixtures.url("job-form"), mode: "act" },
     });
     const page = textOf(opened);
-    const session = /Session (s[0-9a-f]{6}) is /.exec(page)?.[1];
-    assert.ok(session, page);
+    const session = sessionOf(page);
     const failed = await mcp.client.callTool({
       name: "act",
       arguments: { session, actions: [{ kind: "check", ref: refOf(page, "First name"), checked: true }] },
@@ -625,8 +638,7 @@ test("a failed action and a denied action return tool errors", { timeout: 60_000
       arguments: { url: fixtures.url("job-form"), mode: "act" },
     });
     const page = textOf(opened);
-    const session = /Session (s[0-9a-f]{6}) is /.exec(page)?.[1];
-    assert.ok(session, page);
+    const session = sessionOf(page);
     const denied = await dry.client.callTool({
       name: "act",
       arguments: { session, actions: [{ kind: "click", ref: refOf(page, "Submit application") }] },
@@ -651,8 +663,7 @@ test("a failed replay returns a tool error that states the next step", { timeout
       arguments: { url: fixtures.url("job-form"), mode: "act" },
     });
     const page = textOf(opened);
-    const session = /Session (s[0-9a-f]{6}) is /.exec(page)?.[1];
-    assert.ok(session, page);
+    const session = sessionOf(page);
     await mcp.client.callTool({
       name: "act",
       arguments: { session, actions: [{ kind: "fill", ref: refOf(page, "First name"), value: "Ada" }] },
@@ -681,8 +692,7 @@ test("finish, recipes, replay and look options round-trip", { timeout: 60_000 },
       arguments: { url: fixtures.url("job-form"), mode: "act" },
     });
     const page = textOf(opened);
-    const session = /Session (s[0-9a-f]{6}) is /.exec(page)?.[1];
-    assert.ok(session, page);
+    const session = sessionOf(page);
     const options = await mcp.client.callTool({
       name: "look",
       arguments: { session, ref: refOf(page, "Country") },
@@ -872,3 +882,102 @@ test("page text that says the page could not be read is not a tool error", () =>
   assert.equal(isError(acted), false, text);
   assert.doesNotMatch(text, /Check the inputs and try again/);
 });
+
+test(
+  "every MCP tool result has exactly one engine session header and no temporary Session line",
+  { timeout: 60_000 },
+  async () => {
+    const mcp = await startClient(liveEnv());
+    try {
+      const opened = await mcp.client.callTool({
+        name: "open",
+        arguments: { url: fixtures.url("job-form"), mode: "act" },
+      });
+      const page = textOf(opened);
+      assertEngineHeaderOnly(page);
+      const session = sessionOf(page);
+
+      const looked = await mcp.client.callTool({ name: "look", arguments: { session } });
+      assertEngineHeaderOnly(textOf(looked));
+
+      const failed = await mcp.client.callTool({
+        name: "act",
+        arguments: { session, actions: [{ kind: "check", ref: refOf(page, "First name"), checked: true }] },
+      });
+      assert.equal(isError(failed), true, textOf(failed));
+      assertEngineHeaderOnly(textOf(failed));
+
+      const held = await mcp.client.callTool({
+        name: "act",
+        arguments: { session, actions: [{ kind: "click", ref: refOf(page, "Submit application") }] },
+      });
+      assertEngineHeaderOnly(textOf(held));
+      assert.match(textOf(held), /needs-approval|Waiting for the owner to approve/);
+
+      const listed = await mcp.client.callTool({ name: "sessions", arguments: {} });
+      assert.equal(isError(listed), false, textOf(listed));
+      assert.doesNotMatch(textOf(listed), /^Session s[0-9a-f]{6} is /m);
+      assert.match(textOf(listed), /^session s[0-9a-f]{6} · /m);
+
+      const finished = await mcp.client.callTool({
+        name: "finish",
+        arguments: { session, success: false },
+      });
+      assertEngineHeaderOnly(textOf(finished));
+
+      const openedAgain = await mcp.client.callTool({
+        name: "open",
+        arguments: { url: fixtures.url("job-form"), mode: "act" },
+      });
+      const again = textOf(openedAgain);
+      assertEngineHeaderOnly(again);
+      const againSession = sessionOf(again);
+      await mcp.client.callTool({
+        name: "act",
+        arguments: {
+          session: againSession,
+          actions: [{ kind: "fill", ref: refOf(again, "First name"), value: "Ada" }],
+        },
+      });
+      await mcp.client.callTool({
+        name: "finish",
+        arguments: { session: againSession, success: true, recipe: "header-recipe" },
+      });
+      const replayed = await mcp.client.callTool({
+        name: "replay",
+        arguments: { recipe: "header-recipe", params: { first_name: "Bea" } },
+      });
+      assertEngineHeaderOnly(textOf(replayed));
+    } finally {
+      await mcp.close();
+    }
+  },
+);
+
+test(
+  "an unknown tool name is capped in the error, and a normal unknown name is echoed unchanged",
+  { timeout: 30_000 },
+  async () => {
+    const mcp = await startClient(liveEnv());
+    try {
+      const normal = await mcp.client.callTool({ name: "not-a-tool", arguments: {} });
+      assert.equal(isError(normal), true);
+      assert.match(textOf(normal), /Unknown tool not-a-tool/);
+      assert.match(textOf(normal), /open, act, look, finish, replay, sessions or recipes/);
+
+      const huge = `x${"y".repeat(1_200_000)}`;
+      const capped = await mcp.client.callTool({ name: huge, arguments: {} });
+      const text = textOf(capped);
+      assert.equal(isError(capped), true);
+      assert.ok(text.length < 500, `error was ${String(text.length)} characters`);
+      assert.match(text, /unknown/i);
+      assert.match(text, /open, act, look, finish, replay, sessions or recipes/);
+      assert.equal(text.includes(huge), false);
+      assert.equal(text.includes("y".repeat(65)), false);
+      assert.match(text, /Unknown tool xyyy/);
+      assert.match(text, /…/);
+    } finally {
+      await mcp.close();
+    }
+  },
+);
