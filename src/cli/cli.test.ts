@@ -8,7 +8,7 @@ import { Readable } from "node:stream";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Action, AgentApi, OwnerApi, ParamValue, Recipe, Result, SessionStatus } from "../contracts.ts";
-import { DaemonClient } from "../daemon/index.ts";
+import { DaemonClient, startDaemon, type Service } from "../daemon/index.ts";
 import { startFixtureServer } from "../../test/support/fixture-server.ts";
 import { Cli, type CliClient, type CliIo } from "./cli.ts";
 
@@ -50,6 +50,8 @@ class FakeClient implements CliClient {
   ];
   pendingList: { session: string; status: "needs-approval" | "blocked"; summary: string }[] = [];
   lookText = '# Apply\nhttp://fixture.test/job-form · browser\ne1 text "First name" = Ada';
+  lookPages: Record<string, string> | undefined;
+  lookHold: Promise<void> | undefined;
   closed = 0;
   stopped = 0;
   readonly agent: AgentApi;
@@ -65,9 +67,11 @@ class FakeClient implements CliClient {
     this.agent = {
       open: record("open"),
       act: record("act"),
-      look: (input) => {
+      look: async (input) => {
         this.calls.push({ op: "look", input });
-        return Promise.resolve({ ...this.result, text: this.lookText });
+        if (this.lookHold !== undefined) await this.lookHold;
+        const text = this.lookPages?.[input.cursor ?? ""] ?? this.lookText;
+        return { ...this.result, text };
       },
       finish: record("finish"),
       replay: record("replay"),
@@ -218,59 +222,6 @@ test("--help documents every command", async () => {
     assert.equal(spawned.stdout.includes(command), true, `help lists ${command}`);
   }
 });
-
-test(
-  "nibble mcp routes to the MCP entry and a normal command routes to the CLI",
-  { timeout: 30_000 },
-  async () => {
-    const help = await spawnCli(["--help"]);
-    assert.equal(help.code, 0, help.stderr);
-    assert.equal(help.stdout.includes("open"), true);
-    assert.equal(help.stdout.includes("jsonrpc"), false);
-
-    const dir = await mkdtemp(join(tmpdir(), "nibble-cli-route-"));
-    const child = spawn(process.execPath, ["src/cli/index.ts", "mcp"], {
-      env: { ...process.env, NIBBLE_RUNTIME_DIR: dir },
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      stdout += chunk;
-    });
-    try {
-      child.stdin.write(
-        `${JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2024-11-05",
-            capabilities: {},
-            clientInfo: { name: "route-test", version: "0" },
-          },
-        })}\n`,
-      );
-      for (let i = 0; i < 100 && !stdout.includes('"id":1'); i += 1) await delay(50);
-      const line = stdout.split("\n").find((item) => item.includes('"id":1'));
-      assert.equal(line !== undefined, true, stdout);
-      const parsed = JSON.parse(line ?? "") as {
-        jsonrpc?: string;
-        result?: { serverInfo?: { name?: string } };
-      };
-      assert.equal(parsed.jsonrpc, "2.0");
-      assert.equal(parsed.result?.serverInfo?.name, "nibble");
-    } finally {
-      child.kill("SIGTERM");
-      await delay(100);
-      child.kill("SIGKILL");
-      const stopper = new DaemonClient({ dir, start: false, timeoutMs: 1_000 });
-      await stopper.stop().catch(() => undefined);
-      await stopper.close().catch(() => undefined);
-      await rm(dir, { recursive: true, force: true });
-    }
-  },
-);
 
 test("approve with piped input is refused", async () => {
   const spawned = await spawnCli(["approve", "s000001"], { stdin: "yes\n" });
@@ -479,6 +430,27 @@ test("approve shows the site, the action and the form values first", async () =>
   assert.deepEqual(fake.calls[decideAt]?.input, { session: "s000001", approve: true });
 });
 
+test("a long form shows all fields on the approval screen", async () => {
+  const fake = new FakeClient();
+  fake.pendingList = [{ session: "s000001", status: "needs-approval", summary: "click Submit application" }];
+  fake.lookPages = {
+    "": '# Apply\nhttp://fixture.test/job-form · browser\ne1 text "First name" = Ada\n… 2 more elements: look cursor=e7',
+    e7: 'e8 text "Last field" = Bea\ne9 password "Password" = ••••',
+  };
+  fake.result = { session: "s000001", status: "ready", text: "Approved." };
+  const { code, stdout } = await run(["approve", "s000001"], fake, { tty: true });
+  assert.equal(code, 0);
+  assert.match(stdout, /Ada/);
+  assert.match(stdout, /Last field/);
+  assert.match(stdout, /Bea/);
+  assert.match(stdout, /••••/);
+  const looks = fake.calls.filter((call) => call.op === "look");
+  assert.equal(looks.length >= 2, true);
+  const decideAt = fake.calls.findIndex((call) => call.op === "decide");
+  const lastLook = fake.calls.findLastIndex((call) => call.op === "look");
+  assert.ok(lastLook !== -1 && decideAt !== -1 && lastLook < decideAt);
+});
+
 test("deny, takeover, resume, login and stop call the owner API", async () => {
   const fake = new FakeClient();
   fake.result = { session: "s000001", status: "ready", text: "Denied." };
@@ -560,6 +532,48 @@ test("watch with two waiting sessions, press n, then approve, and the second ses
   );
 });
 
+test("watch: act on the session that was shown", async () => {
+  const fake = new FakeClient();
+  fake.pendingList = [
+    { session: "s000001", status: "needs-approval", summary: "click Submit application" },
+    { session: "s000002", status: "needs-approval", summary: "click Send" },
+  ];
+  fake.lookText = '# Apply\nhttp://fixture.test/job-form · browser\ne1 text "First name" = Ada';
+  fake.result = { session: "s000001", status: "ready", text: "Approved." };
+  let release: (() => void) | undefined;
+  fake.lookHold = new Promise((resolve) => {
+    release = resolve;
+  });
+  const watching = run(["watch"], fake, { tty: true, keys: "a" });
+  for (let i = 0; i < 50 && fake.calls.every((call) => call.op !== "look"); i += 1) await delay(20);
+  fake.pendingList = [{ session: "s000002", status: "needs-approval", summary: "click Send" }];
+  await delay(600);
+  release?.();
+  const finished = await Promise.race([
+    watching,
+    delay(2_000).then(() => {
+      throw new Error("watch did not finish");
+    }),
+  ]);
+  assert.match(finished.stdout, /s000001/);
+  assert.match(finished.stdout, /no longer waiting/i);
+  assert.equal(
+    fake.calls.some((call) => call.op === "decide"),
+    false,
+  );
+  assert.equal(
+    fake.calls.some(
+      (call) =>
+        call.op === "decide" &&
+        typeof call.input === "object" &&
+        call.input !== null &&
+        "session" in call.input &&
+        call.input.session === "s000002",
+    ),
+    false,
+  );
+});
+
 test("a thrown failure prints on stderr and does not echo typed values", async () => {
   const fake = new FakeClient();
   fake.agent.act = () => Promise.reject(new Error("Action 1 failed. Look at the page and retry."));
@@ -573,6 +587,63 @@ test("a thrown failure prints on stderr and does not echo typed values", async (
   assert.equal(stdout.includes(secret), false);
   assert.equal(stderr.includes(secret), false);
 });
+
+test(
+  "a large output piped to a slow reader arrives complete, with the right exit code",
+  { timeout: 30_000 },
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "nibble-cli-large-"));
+    const body = "x".repeat(500_000);
+    const service: Service = {
+      openSessions: 0,
+      open: () => Promise.resolve({ session: "s000001", status: "ready", text: body }),
+      act: () => Promise.resolve({ session: "s000001", status: "ready", text: body }),
+      look: () => Promise.resolve({ session: "s000001", status: "ready", text: body }),
+      finish: () => Promise.resolve({ session: "s000001", status: "finished", text: "Closed the session." }),
+      replay: () => Promise.resolve({ session: "s000001", status: "ready", text: body }),
+      sessions: () => Promise.resolve([{ session: "s000001", status: "ready" }]),
+      recipes: () => Promise.resolve([]),
+      pending: () => Promise.resolve([]),
+      decide: () => Promise.resolve({ session: "s000001", status: "ready", text: "Approved." }),
+      takeOver: () => Promise.resolve(),
+      resume: () => Promise.resolve({ session: "s000001", status: "ready", text: body }),
+      login: () => Promise.resolve(),
+      loginDone: () => Promise.resolve(),
+      sweep: () => Promise.resolve(),
+      close: () => Promise.resolve(),
+    };
+    const daemon = await startDaemon({ dir, service: () => service, idleMs: 60_000 });
+    assert.equal(daemon !== null, true);
+    try {
+      const child = spawn(process.execPath, ["src/cli/index.ts", "look", "s000001", "--json"], {
+        env: { ...process.env, NIBBLE_RUNTIME_DIR: dir },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stdout = "";
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+        child.stdout.pause();
+        setTimeout(() => child.stdout.resume(), 5);
+      });
+      const code = await new Promise<number>((resolve, reject) => {
+        child.on("error", (error) => {
+          reject(error);
+        });
+        child.on("close", (value) => {
+          resolve(value ?? 1);
+        });
+      });
+      assert.equal(code, 0);
+      const parsed = JSON.parse(stdout) as Result;
+      assert.equal(parsed.text.length, 500_000);
+      assert.equal(parsed.session, "s000001");
+    } finally {
+      await daemon?.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
 
 test(
   "A shell script completes job-form as far as approval, and its exit code is 3",

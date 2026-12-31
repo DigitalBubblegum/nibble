@@ -331,9 +331,25 @@ export class Cli {
   private static async showApproval(io: CliIo, client: CliClient, session: string): Promise<void> {
     const pending = await client.owner.pending();
     const item = pending.find((entry) => entry.session === session);
-    const page = await client.agent.look({ session });
+    const parts: string[] = [];
+    const queue: (string | undefined)[] = [undefined];
+    const seen = new Set<string>();
+    while (queue.length > 0) {
+      const cursor = queue.shift();
+      const page =
+        cursor === undefined
+          ? await client.agent.look({ session })
+          : await client.agent.look({ session, cursor });
+      parts.push(page.text);
+      for (const match of page.text.matchAll(/look cursor=([ec]\d+)/g)) {
+        const next = match[1];
+        if (next === undefined || seen.has(next)) continue;
+        seen.add(next);
+        queue.push(next);
+      }
+    }
     const action = item?.summary ?? "a held action";
-    io.stdout.write(Text.plain(`Site and form for ${session}:\n${page.text}\nAction: ${action}\n`));
+    io.stdout.write(Text.plain(`Site and form for ${session}:\n${parts.join("\n")}\nAction: ${action}\n`));
   }
 
   private static async login(
@@ -407,18 +423,36 @@ export class Cli {
               continue;
             }
             if (current === undefined) continue;
-            if (key === "a" && current.status === "needs-approval") {
-              await Cli.showApproval(io, client, current.session);
-              const result = await client.owner.decide({ session: current.session, approve: true });
+            const session = current.session;
+            const status = current.status;
+            const summary = current.summary;
+            if (key === "a" && status === "needs-approval") {
+              await Cli.showApproval(io, client, session);
+              if (!(await Cli.stillWaiting(client, session, status, summary))) {
+                io.stdout.write("That session is no longer waiting.\n");
+                await show();
+                continue;
+              }
+              const result = await client.owner.decide({ session, approve: true });
               code = Cli.printResult(io, json, result);
               await show();
-            } else if (key === "d" && current.status === "needs-approval") {
-              const result = await client.owner.decide({ session: current.session, approve: false });
+            } else if (key === "d" && status === "needs-approval") {
+              if (!(await Cli.stillWaiting(client, session, status, summary))) {
+                io.stdout.write("That session is no longer waiting.\n");
+                await show();
+                continue;
+              }
+              const result = await client.owner.decide({ session, approve: false });
               code = Cli.printResult(io, json, result);
               await show();
-            } else if (key === "t" && current.status === "blocked") {
-              await client.owner.takeOver({ session: current.session });
-              io.stdout.write(Text.plain(`Took over ${current.session}.\n`));
+            } else if (key === "t" && status === "blocked") {
+              if (!(await Cli.stillWaiting(client, session, status, summary))) {
+                io.stdout.write("That session is no longer waiting.\n");
+                await show();
+                continue;
+              }
+              await client.owner.takeOver({ session });
+              io.stdout.write(Text.plain(`Took over ${session}.\n`));
               await show();
             }
           }
@@ -431,6 +465,18 @@ export class Cli {
       io.stdin.setRawMode?.(false);
       await client.close();
     }
+  }
+
+  private static async stillWaiting(
+    client: CliClient,
+    session: string,
+    status: "needs-approval" | "blocked",
+    summary: string,
+  ): Promise<boolean> {
+    const list = await client.owner.pending();
+    return list.some(
+      (item) => item.session === session && item.status === status && item.summary === summary,
+    );
   }
 
   private static printResult(io: CliIo, json: boolean, result: Result): number {
