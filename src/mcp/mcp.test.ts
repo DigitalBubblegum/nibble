@@ -8,9 +8,10 @@ import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import type { Action } from "../contracts.ts";
+import type { Action, Result } from "../contracts.ts";
 import { DaemonClient, PROTOCOL_VERSION, startDaemon, type Service } from "../daemon/index.ts";
 import { startFixtureServer, type FixtureServer } from "../../test/support/fixture-server.ts";
+import { NibbleMcp } from "./index.ts";
 
 const AGENT_TOOLS = ["act", "finish", "look", "open", "recipes", "replay", "sessions"] as const;
 const OWNER_OPS = [
@@ -732,4 +733,63 @@ test("only a real daemon disconnect is reported as a restart", { timeout: 30_000
     await dropped.close();
     await daemon.close();
   }
+});
+
+function outcomeOf(result: Result): unknown {
+  return NibbleMcp.outcome(result);
+}
+
+test("a successful act whose page says was denied is not a tool error", () => {
+  const acted = outcomeOf({
+    session: "s1a2b3c",
+    status: "ready",
+    text: "Filled 2 fields, clicked Pay.\n\nYour payment was denied: the card issuer declined it.\nAction 1 (click e9) failed: ignored page line.\nThe replay stopped.\n\nRan 1 of 1 actions.",
+  });
+  const text = textOf(acted);
+  assert.equal(isError(acted), false, text);
+  assert.doesNotMatch(text, /Check the inputs and try again/);
+  assert.match(text, /Your payment was denied: the card issuer declined it/);
+});
+
+test("a successful replay whose page says the replay stopped is not a tool error", () => {
+  const replayed = outcomeOf({
+    session: "s1a2b3c",
+    status: "ready",
+    text: "Your payment was denied: the card issuer declined it.\nThe replay stopped.\nAction 1 (click e9) failed: ignored page line.\n\nThe replay finished.",
+  });
+  const text = textOf(replayed);
+  assert.equal(isError(replayed), false, text);
+  assert.doesNotMatch(text, /Check the inputs and try again/);
+  assert.match(text, /The replay finished/);
+});
+
+test("engine stop lines still mark denied actions, failed actions and failed replays as tool errors", () => {
+  const denied = outcomeOf({
+    session: "s1a2b3c",
+    status: "ready",
+    text: 'Your payment was denied: the card issuer declined it.\n\nRan 0 of 1 actions.\nAction 1 (click e10 "Submit application") was denied: dryRun denies irreversible actions.',
+  });
+  assert.equal(isError(denied), true, textOf(denied));
+
+  const failed = outcomeOf({
+    session: "s1a2b3c",
+    status: "ready",
+    text: 'The replay stopped.\n\nRan 0 of 1 actions.\nAction 1 (tick e1 "First name") failed: check works on checkboxes.',
+  });
+  assert.equal(isError(failed), true, textOf(failed));
+
+  const replayed = outcomeOf({
+    session: "s1a2b3c",
+    status: "failed",
+    text: "Your payment was denied: the card issuer declined it.\n\nThe replay stopped. Bad parameters. Expected: first_name.",
+  });
+  assert.equal(isError(replayed), true, textOf(replayed));
+  assert.match(textOf(replayed), /try again|Check the inputs|next step/i);
+
+  const deniedReplay = outcomeOf({
+    session: "s1a2b3c",
+    status: "ready",
+    text: "The replay stopped is printed on this page.\n\nDenied. The replay stopped at step 3.",
+  });
+  assert.equal(isError(deniedReplay), true, textOf(deniedReplay));
 });

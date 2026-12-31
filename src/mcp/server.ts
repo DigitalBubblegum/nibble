@@ -148,7 +148,31 @@ export class NibbleMcp {
 
   static failed(result: Result, text: string): boolean {
     if (result.status === "failed") return true;
-    return /The replay stopped|was denied:|\) failed:/.test(text);
+    const stop = NibbleMcp.stopLine(text);
+    if (stop === undefined) return false;
+    return (
+      /^Action \d+ \(.*\) (?:was denied|failed): /.test(stop) ||
+      /^(?:Denied\. )?The replay stopped/.test(stop)
+    );
+  }
+
+  /**
+   * The engine's own stop line: the line after the last `Ran N of M actions.`,
+   * or the last non-empty line of a replay. Page content is never used.
+   */
+  static stopLine(text: string): string | undefined {
+    const lines = text.split("\n");
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      if (/^Ran \d+ of \d+ actions\.$/.test(lines[index] ?? "")) {
+        const next = lines[index + 1];
+        return next === undefined || next === "" ? undefined : next;
+      }
+    }
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      const line = lines[index];
+      if (line !== undefined && line !== "") return line;
+    }
+    return undefined;
   }
 
   static error(text: string): CallToolResult {
