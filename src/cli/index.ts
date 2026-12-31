@@ -1,0 +1,20 @@
+import { startMcp } from "../mcp/index.ts";
+
+/** Minimal `nibble mcp` entry. Other commands belong to 10-cli. */
+async function main(): Promise<void> {
+  if (process.argv[2] !== "mcp") {
+    process.stderr.write("Usage: nibble mcp\n");
+    process.exit(2);
+  }
+  const mcp = await startMcp();
+  const stop = (): void => {
+    void mcp.close().finally(() => process.exit(0));
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+}
+
+main().catch((error: unknown) => {
+  process.stderr.write(`nibble mcp: ${error instanceof Error ? error.message : "failed to start"}\n`);
+  process.exit(1);
+});

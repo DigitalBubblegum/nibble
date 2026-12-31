@@ -112,6 +112,7 @@ export class NibbleMcp {
     return next;
   }
 
+  /** Temporary until the engine header lands in a separate PR. */
   static result(result: Result): string {
     const header = `Session ${result.session} is ${result.status}.`;
     if (result.text.startsWith(header) || result.text.includes(header)) return result.text;
