@@ -219,6 +219,59 @@ test("--help documents every command", async () => {
   }
 });
 
+test(
+  "nibble mcp routes to the MCP entry and a normal command routes to the CLI",
+  { timeout: 30_000 },
+  async () => {
+    const help = await spawnCli(["--help"]);
+    assert.equal(help.code, 0, help.stderr);
+    assert.equal(help.stdout.includes("open"), true);
+    assert.equal(help.stdout.includes("jsonrpc"), false);
+
+    const dir = await mkdtemp(join(tmpdir(), "nibble-cli-route-"));
+    const child = spawn(process.execPath, ["src/cli/index.ts", "mcp"], {
+      env: { ...process.env, NIBBLE_RUNTIME_DIR: dir },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    try {
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2024-11-05",
+            capabilities: {},
+            clientInfo: { name: "route-test", version: "0" },
+          },
+        })}\n`,
+      );
+      for (let i = 0; i < 100 && !stdout.includes('"id":1'); i += 1) await delay(50);
+      const line = stdout.split("\n").find((item) => item.includes('"id":1'));
+      assert.equal(line !== undefined, true, stdout);
+      const parsed = JSON.parse(line ?? "") as {
+        jsonrpc?: string;
+        result?: { serverInfo?: { name?: string } };
+      };
+      assert.equal(parsed.jsonrpc, "2.0");
+      assert.equal(parsed.result?.serverInfo?.name, "nibble");
+    } finally {
+      child.kill("SIGTERM");
+      await delay(100);
+      child.kill("SIGKILL");
+      const stopper = new DaemonClient({ dir, start: false, timeoutMs: 1_000 });
+      await stopper.stop().catch(() => undefined);
+      await stopper.close().catch(() => undefined);
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
 test("approve with piped input is refused", async () => {
   const spawned = await spawnCli(["approve", "s000001"], { stdin: "yes\n" });
   assert.notEqual(spawned.code, 0);
