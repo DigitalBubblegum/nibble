@@ -22,6 +22,8 @@ export interface AlarmOptions {
 export const REPEAT_MS = 10_000;
 export const LIMIT_MS = 5 * 60_000;
 const TITLE = "Nibble needs you";
+/** Longest notification text, in characters. Site names are untrusted and can be any length. */
+export const NOTICE_MAX = 200;
 
 /** Players in the order they are tried, with the arguments that come before the file. */
 const PLAYERS: Partial<Record<NodeJS.Platform, { command: string; args: string[] }[]>> = {
@@ -50,7 +52,7 @@ export class Alarm {
   }
 
   start(message: string): () => void {
-    const text = typeof message === "string" ? message : "";
+    const text = noticeText(message);
     const id = Symbol("alert");
     this.#active.set(id, this.#options.clock.now() + LIMIT_MS);
     this.#notify(text);
@@ -153,6 +155,26 @@ export class Alarm {
       // Nothing else can be done; standard output stays untouched.
     }
   }
+}
+
+/**
+ * Makes untrusted text safe to show as one line: control and line-break characters become
+ * spaces, invisible formatting characters are removed, and long text is cut to `NOTICE_MAX`.
+ */
+export function noticeText(message: unknown): string {
+  if (typeof message !== "string") return "";
+  const plain = message
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ")
+    .replace(/\p{Cf}/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  // Count whole characters, so an emoji or other pair is never cut in half.
+  const characters = Array.from(plain);
+  if (characters.length <= NOTICE_MAX) return plain;
+  return `${characters
+    .slice(0, NOTICE_MAX - 1)
+    .join("")
+    .trimEnd()}\u2026`;
 }
 
 /** Shows `&`, `<` and `>` as themselves where a notification server reads markup. */

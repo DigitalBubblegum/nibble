@@ -198,6 +198,47 @@ test("a visible invisible-reCAPTCHA badge is not a block, but a visible checkbox
   });
 });
 
+test("a shown Turnstile widget is a block until it is passed, and a hidden one never is", async () => {
+  const handoff = quietHandoff();
+  await withSession(server.url("article"), async (session) => {
+    // Stands in for Cloudflare, so the test never reaches the internet.
+    await session.page.route("https://challenges.cloudflare.com/**", (route) =>
+      route.fulfill({ status: 200, contentType: "text/html", body: "<p>Mock widget</p>" }),
+    );
+    const widget =
+      "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile/if/ov2/av0/rcv0/0/test/normal/auto/";
+    await session.page.evaluate(() => {
+      const answer = document.createElement("input");
+      answer.type = "hidden";
+      answer.name = "cf-turnstile-response";
+      document.body.append(answer);
+    });
+    await addFrame(session, widget, "width: 0; height: 0; border: 0");
+    assert.equal(await handoff.detect(session), null, "an invisible widget challenges nobody");
+
+    await addFrame(session, widget, "width: 300px; height: 65px");
+    assert.equal(await handoff.detect(session), "captcha");
+
+    await session.page.evaluate(() => {
+      for (const answer of document.querySelectorAll('input[name="cf-turnstile-response"]')) {
+        if (answer instanceof HTMLInputElement) answer.value = "passed";
+      }
+    });
+    assert.equal(await handoff.detect(session), null, "a passed widget is not a block");
+  });
+});
+
+test("a Turnstile-looking frame from another host is not a block", async () => {
+  await withSession(server.url("article"), async (session) => {
+    await addFrame(
+      session,
+      `${server.origin}/cdn-cgi/challenge-platform/h/b/turnstile/if/ov2/`,
+      "width: 300px; height: 65px",
+    );
+    assert.equal(await quietHandoff().detect(session), null);
+  });
+});
+
 test("detection gives up and reports no block when the page never gives control back", async () => {
   const handoff = quietHandoff();
   const session = await pool.open({ url: server.url("simple-form") });
