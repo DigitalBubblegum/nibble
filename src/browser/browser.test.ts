@@ -305,6 +305,47 @@ test("a listbox is never clicked open, so no option is chosen by accident", asyn
   });
 });
 
+test("choosing an option that is already ticked in a multi-select list leaves it ticked", async () => {
+  await withSession(server.url("simple-form"), async (session) => {
+    await session.page.evaluate(() => {
+      const list = document.createElement("div");
+      list.setAttribute("role", "listbox");
+      list.setAttribute("aria-label", "Colours");
+      list.setAttribute("aria-multiselectable", "true");
+      list.tabIndex = 0;
+      for (const name of ["Red", "Green", "Blue"]) {
+        const option = document.createElement("div");
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", name === "Green" ? "true" : "false");
+        option.textContent = name;
+        option.addEventListener("click", () => {
+          const on = option.getAttribute("aria-selected") === "true";
+          option.setAttribute("aria-selected", on ? "false" : "true");
+        });
+        list.append(option);
+      }
+      document.body.prepend(list);
+    });
+    const selected = (): Promise<string[]> =>
+      session.page.evaluate(() =>
+        [...document.querySelectorAll('[role="option"][aria-selected="true"]')].map(
+          (option) => option.textContent,
+        ),
+      );
+
+    let state = await session.refresh();
+    const colours = ref(state, "Colours", "listbox");
+    assert.deepEqual(await selected(), ["Green"]);
+
+    await session.perform({ kind: "select", ref: colours, values: ["Green"] });
+    assert.deepEqual(await selected(), ["Green"]);
+    await session.perform({ kind: "select", ref: colours, values: ["Blue"] });
+    state = await session.perform({ kind: "select", ref: colours, values: ["Blue"] });
+    assert.deepEqual(await selected(), ["Green", "Blue"]);
+    assert.ok(state.elements.some((item) => item.ref === colours));
+  });
+});
+
 test("an unknown or removed ref fails and asks the agent to look again", async () => {
   await withSession(server.url("job-form"), async (session) => {
     await assert.rejects(session.perform({ kind: "click", ref: "e999" }), /look again/i);
