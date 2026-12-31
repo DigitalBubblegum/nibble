@@ -761,3 +761,247 @@ test("key presses on other fields are unchanged", async () => {
     assert.equal(verdict.effect, "allow", pressed);
   }
 });
+
+const CHOICE_MARKER = "[choice]";
+
+function choiceKey(role: string, label: string, group?: string): ElementKey {
+  return group === undefined
+    ? { role, label, nth: 2, frames: ["https://jobs.example.test/frame"] }
+    : { role, label, group, nth: 2, frames: ["https://jobs.example.test/frame"] };
+}
+
+async function appendAndRead(
+  name: string,
+  entry: {
+    action?: Action["kind"];
+    target?: ElementKey;
+    event?: "action" | "approval";
+    effect?: Effect;
+    detail?: string;
+  },
+): Promise<{ written: string; line: { action?: string; target?: ElementKey; detail?: string } }> {
+  const logFile = path.join(dir, name);
+  const log = createActionLog(logFile);
+  await log.append({
+    session: "s1",
+    event: entry.event ?? "action",
+    url: PAGE,
+    ok: true,
+    ...(entry.action === undefined ? {} : { action: entry.action }),
+    ...(entry.target === undefined ? {} : { target: entry.target }),
+    ...(entry.effect === undefined ? {} : { effect: entry.effect }),
+    ...(entry.detail === undefined ? {} : { detail: entry.detail }),
+  });
+  const written = await readFile(logFile, "utf8");
+  return {
+    written,
+    line: JSON.parse(written.trim()) as { action?: string; target?: ElementKey; detail?: string },
+  };
+}
+
+function assertChoiceLoggedLikeTypedInput(
+  written: string,
+  line: { target?: ElementKey; detail?: string },
+  role: string,
+  chosen: string,
+  group?: string,
+): void {
+  assert.equal(written.includes(chosen), false);
+  assert.ok(line.target);
+  assert.equal(line.target.role, role);
+  assert.equal(line.target.label, CHOICE_MARKER);
+  assert.equal(line.target.nth, 2);
+  assert.deepEqual(line.target.frames, ["https://jobs.example.test/frame"]);
+  if (group !== undefined) assert.equal(line.target.group, group);
+  if (line.detail !== undefined) assert.equal(line.detail.includes(chosen), false);
+}
+
+test("a checkbox click is logged like typed input", async () => {
+  const chosen = "MARKER_CHECKBOX_YES";
+  const { written, line } = await appendAndRead("choice-checkbox.jsonl", {
+    action: "click",
+    target: choiceKey("checkbox", chosen, "Terms"),
+    detail: `click ${chosen}`,
+  });
+  assertChoiceLoggedLikeTypedInput(written, line, "checkbox", chosen, "Terms");
+});
+
+test("a radio click is logged like typed input", async () => {
+  const chosen = "MARKER_RADIO_RELOCATE";
+  const { written, line } = await appendAndRead("choice-radio.jsonl", {
+    action: "click",
+    target: choiceKey("radio", chosen, "Relocate"),
+    detail: `click ${chosen}`,
+  });
+  assertChoiceLoggedLikeTypedInput(written, line, "radio", chosen, "Relocate");
+});
+
+test("an option click is logged like typed input", async () => {
+  const chosen = "MARKER_OPTION_CANADA";
+  const { written, line } = await appendAndRead("choice-option.jsonl", {
+    action: "click",
+    target: choiceKey("option", chosen),
+    detail: `click ${chosen}`,
+  });
+  assertChoiceLoggedLikeTypedInput(written, line, "option", chosen);
+});
+
+test("a switch click is logged like typed input", async () => {
+  const chosen = "MARKER_SWITCH_ALERTS";
+  const { written, line } = await appendAndRead("choice-switch.jsonl", {
+    action: "click",
+    target: choiceKey("switch", chosen),
+    detail: `click ${chosen}`,
+  });
+  assertChoiceLoggedLikeTypedInput(written, line, "switch", chosen);
+});
+
+test("a menuitemcheckbox click is logged like typed input", async () => {
+  const chosen = "MARKER_MENU_CHECK";
+  const { written, line } = await appendAndRead("choice-menuitemcheckbox.jsonl", {
+    action: "click",
+    target: choiceKey("menuitemcheckbox", chosen),
+    detail: `click ${chosen}`,
+  });
+  assertChoiceLoggedLikeTypedInput(written, line, "menuitemcheckbox", chosen);
+});
+
+test("a menuitemradio click is logged like typed input", async () => {
+  const chosen = "MARKER_MENU_RADIO";
+  const { written, line } = await appendAndRead("choice-menuitemradio.jsonl", {
+    action: "click",
+    target: choiceKey("menuitemradio", chosen),
+    detail: `click ${chosen}`,
+  });
+  assertChoiceLoggedLikeTypedInput(written, line, "menuitemradio", chosen);
+});
+
+test("a combobox selection is logged like typed input", async () => {
+  const chosen = "MARKER_COMBO_GERMANY";
+  const { written, line } = await appendAndRead("choice-combobox.jsonl", {
+    action: "select",
+    target: choiceKey("combobox", chosen),
+    detail: `choose ${chosen}`,
+  });
+  assertChoiceLoggedLikeTypedInput(written, line, "combobox", chosen);
+});
+
+test("a listbox selection is logged like typed input", async () => {
+  const chosen = "MARKER_LIST_BLUE";
+  const { written, line } = await appendAndRead("choice-listbox.jsonl", {
+    action: "select",
+    target: choiceKey("listbox", chosen),
+    detail: `choose ${chosen}`,
+  });
+  assertChoiceLoggedLikeTypedInput(written, line, "listbox", chosen);
+});
+
+test("a checkbox check is logged like typed input", async () => {
+  const chosen = "MARKER_CHECK_ACCEPT";
+  const { written, line } = await appendAndRead("choice-check.jsonl", {
+    action: "check",
+    target: choiceKey("checkbox", chosen),
+    detail: `tick ${chosen}`,
+  });
+  assertChoiceLoggedLikeTypedInput(written, line, "checkbox", chosen);
+});
+
+test("a held choice click is logged like typed input", async () => {
+  const chosen = "MARKER_HELD_RADIO";
+  const { written, line } = await appendAndRead("choice-held.jsonl", {
+    action: "click",
+    target: choiceKey("radio", chosen),
+    effect: "ask",
+    detail: `held ${chosen}`,
+  });
+  assertChoiceLoggedLikeTypedInput(written, line, "radio", chosen);
+});
+
+test("an approval entry with a choice target is logged like typed input", async () => {
+  const chosen = "MARKER_APPROVAL_OPTION";
+  const { written, line } = await appendAndRead("choice-approval.jsonl", {
+    event: "approval",
+    action: "click",
+    target: choiceKey("option", chosen),
+    effect: "allow",
+    detail: `approved ${chosen}`,
+  });
+  assertChoiceLoggedLikeTypedInput(written, line, "option", chosen);
+});
+
+test("a plain button click keeps its current log entry", async () => {
+  const target = choiceKey("button", "Next");
+  const { written, line } = await appendAndRead("plain-button.jsonl", {
+    action: "click",
+    target,
+    detail: "click Next",
+  });
+  assert.equal(written.includes("Next"), true);
+  assert.deepEqual(line.target, target);
+  assert.equal(line.detail, "click Next");
+});
+
+test("a plain link click keeps its current log entry", async () => {
+  const target = choiceKey("link", "Privacy policy");
+  const { written, line } = await appendAndRead("plain-link.jsonl", {
+    action: "click",
+    target,
+    detail: "click Privacy policy",
+  });
+  assert.equal(written.includes("Privacy policy"), true);
+  assert.deepEqual(line.target, target);
+  assert.equal(line.detail, "click Privacy policy");
+});
+
+test("a log file contains no chosen-answer text", async () => {
+  const answers = [
+    "MARKER_FILE_CHECKBOX",
+    "MARKER_FILE_RADIO",
+    "MARKER_FILE_OPTION",
+    "MARKER_FILE_SWITCH",
+    "MARKER_FILE_MENUCHECK",
+    "MARKER_FILE_MENURADIO",
+    "MARKER_FILE_COMBO",
+    "MARKER_FILE_LIST",
+  ];
+  const logFile = path.join(dir, "choice-file.jsonl");
+  const log = createActionLog(logFile);
+  const rows: { action: Action["kind"]; role: string; label: string }[] = [
+    { action: "click", role: "checkbox", label: answers[0] ?? "" },
+    { action: "click", role: "radio", label: answers[1] ?? "" },
+    { action: "click", role: "option", label: answers[2] ?? "" },
+    { action: "click", role: "switch", label: answers[3] ?? "" },
+    { action: "click", role: "menuitemcheckbox", label: answers[4] ?? "" },
+    { action: "click", role: "menuitemradio", label: answers[5] ?? "" },
+    { action: "select", role: "combobox", label: answers[6] ?? "" },
+    { action: "select", role: "listbox", label: answers[7] ?? "" },
+  ];
+  for (const row of rows) {
+    await log.append({
+      session: "s1",
+      event: "action",
+      url: PAGE,
+      action: row.action,
+      target: choiceKey(row.role, row.label),
+      effect: "allow",
+      ok: true,
+      detail: `chose ${row.label}`,
+    });
+  }
+  await log.append({
+    session: "s1",
+    event: "action",
+    url: PAGE,
+    action: "click",
+    target: choiceKey("button", "Next"),
+    effect: "allow",
+    ok: true,
+    detail: "click Next",
+  });
+  const written = await readFile(logFile, "utf8");
+  for (const answer of answers) {
+    assert.equal(written.includes(answer), false, answer);
+  }
+  assert.equal(written.includes("Next"), true);
+  assert.equal(written.includes(CHOICE_MARKER), true);
+});
