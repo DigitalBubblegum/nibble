@@ -71,7 +71,11 @@ export function shortenUrlsInText(text: string): string {
   return replaceUrls(out);
 }
 
-const URL_START = /(?<![A-Za-z])(?:[a-z][a-z\d+.-]*:\/\/|mailto:)/iy;
+/** Scheme names are short, so the match is capped to keep each attempt cheap on long text. */
+const URL_START = /(?<![A-Za-z])(?:[a-z][a-z\d+.-]{0,31}:\/\/|mailto:)/iy;
+
+/** CommonMark lets a backslash escape any ASCII punctuation, and nothing else. */
+const ESCAPABLE = /[!-/:-@[-`{-~]/;
 
 /**
  * Walk the text once, left to right. A bare URL is consumed whole, so a "](" inside its
@@ -79,13 +83,14 @@ const URL_START = /(?<![A-Za-z])(?:[a-z][a-z\d+.-]*:\/\/|mailto:)/iy;
  * Square brackets are counted so a URL that is link text stops at the "](" that ends it.
  */
 function replaceUrls(text: string): string {
+  const destEnd = destEndFinder(text);
   let out = "";
   let plainStart = 0;
   let brackets = 0;
   let i = 0;
   while (i < text.length) {
     const char = text.charAt(i);
-    if (char === "\\") {
+    if (char === "\\" && ESCAPABLE.test(text.charAt(i + 1))) {
       i += 2;
       continue;
     }
@@ -96,19 +101,19 @@ function replaceUrls(text: string): string {
     }
     if (char === "]") {
       brackets = Math.max(0, brackets - 1);
-      const destEnd = text.charAt(i + 1) === "(" ? markdownDestEnd(text, i + 2) : -1;
-      if (destEnd === -1) {
+      const end = text.charAt(i + 1) === "(" ? destEnd(i + 2) : -1;
+      if (end === -1) {
         i += 1;
         continue;
       }
-      out += `${text.slice(plainStart, i)}](${shortenMarkdownDest(text.slice(i + 2, destEnd))}`;
-      i = destEnd;
-      plainStart = destEnd;
+      out += `${text.slice(plainStart, i)}](${shortenMarkdownDest(text.slice(i + 2, end))}`;
+      i = end;
+      plainStart = end;
       continue;
     }
     URL_START.lastIndex = i;
     if (URL_START.test(text)) {
-      const end = bareUrlEnd(text, i, brackets > 0);
+      const end = bareUrlEnd(text, i, brackets > 0 ? destEnd : undefined);
       out += `${text.slice(plainStart, i)}${shortenBareUrl(text.slice(i, end))}`;
       i = end;
       plainStart = end;
@@ -131,32 +136,59 @@ function indexOfUnescaped(text: string, char: string, from: number): number {
   return -1;
 }
 
-function markdownDestEnd(text: string, destStart: number): number {
-  let i = destStart;
-  while (i < text.length && text[i] === " ") i += 1;
-  if (text[i] === "<") {
-    const close = indexOfUnescaped(text, ">", i + 1);
-    if (close === -1) return -1;
-    const end = text.indexOf(")", close + 1);
-    return end;
-  }
-  let depth = 0;
-  for (; i < text.length; i += 1) {
-    const char = text[i];
-    if (char === "\\") {
-      i += 1;
-      continue;
+/** Finds where the markdown link target starting at a position ends, or -1 when it never closes. */
+type DestEndFinder = (destStart: number) => number;
+
+/**
+ * Same rules as a left-to-right scan (backslash escapes, nested parentheses, or a target in
+ * "<...>"), but every answer is worked out once from the right, so asking at each of many
+ * unclosed "](" stays linear in the length of the text.
+ */
+function destEndFinder(text: string): DestEndFinder {
+  const n = text.length;
+  let tables: { close: Int32Array; inner: Int32Array; gt: Int32Array; paren: Int32Array } | undefined;
+  const build = () => {
+    // close[p]: first ")" at depth 0 scanning from p. inner[p]: the ")" that closes an "(" just before p.
+    const close = new Int32Array(n + 2).fill(-1);
+    const inner = new Int32Array(n + 2).fill(-1);
+    // gt[p]: first unescaped ">" scanning from p. paren[p]: first ")" at or after p.
+    const gt = new Int32Array(n + 2).fill(-1);
+    const paren = new Int32Array(n + 2).fill(-1);
+    for (let p = n - 1; p >= 0; p -= 1) {
+      const char = text.charAt(p);
+      paren[p] = char === ")" ? p : (paren[p + 1] ?? -1);
+      if (char === "\\") {
+        close[p] = close[p + 2] ?? -1;
+        inner[p] = inner[p + 2] ?? -1;
+        gt[p] = gt[p + 2] ?? -1;
+      } else if (char === ")") {
+        close[p] = p;
+        inner[p] = p;
+        gt[p] = gt[p + 1] ?? -1;
+      } else if (char === "(") {
+        const nested = inner[p + 1] ?? -1;
+        close[p] = nested === -1 ? -1 : (close[nested + 1] ?? -1);
+        inner[p] = nested === -1 ? -1 : (inner[nested + 1] ?? -1);
+        gt[p] = gt[p + 1] ?? -1;
+      } else {
+        close[p] = close[p + 1] ?? -1;
+        inner[p] = inner[p + 1] ?? -1;
+        gt[p] = char === ">" ? p : (gt[p + 1] ?? -1);
+      }
     }
-    if (char === "(") {
-      depth += 1;
-      continue;
+    return { close, inner, gt, paren };
+  };
+  return (destStart) => {
+    let i = destStart;
+    while (i < n && text.charAt(i) === " ") i += 1;
+    if (i >= n) return -1;
+    tables ??= build();
+    if (text.charAt(i) === "<") {
+      const gt = tables.gt[i + 1] ?? -1;
+      return gt === -1 ? -1 : (tables.paren[gt + 1] ?? -1);
     }
-    if (char === ")") {
-      if (depth === 0) return i;
-      depth -= 1;
-    }
-  }
-  return -1;
+    return tables.close[i] ?? -1;
+  };
 }
 
 function shortenMarkdownDest(dest: string): string {
@@ -199,50 +231,54 @@ function escapeMarkdownUrl(value: string): string {
 const WIDE_PUNCTUATION = /[\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/;
 
 /** True when a "](" at `index` closes a markdown link, so link text that is a URL ends there. */
-function closesLinkText(text: string, index: number): boolean {
-  return (
-    text.charAt(index) === "]" && text.charAt(index + 1) === "(" && markdownDestEnd(text, index + 2) !== -1
-  );
+function closesLinkText(text: string, index: number, destEnd: DestEndFinder | undefined): boolean {
+  if (destEnd === undefined) return false;
+  return text.charAt(index) === "]" && text.charAt(index + 1) === "(" && destEnd(index + 2) !== -1;
 }
 
+/** Characters that can carry on a URL's path after a ")" that has no matching "(". */
+const PATH_AFTER_PAREN = /[A-Za-z\d/?#=&%_~(-]/;
+
 /**
- * The path ends at whitespace, a quote, an angle bracket or an unmatched ")". Once a "?" or
- * "#" starts the query or fragment, everything up to the next whitespace belongs to the URL,
- * apart from trailing punctuation, so no part of the query is left behind as prose. Inside
- * link text, the "](" that closes the link also ends the URL.
+ * The path ends at whitespace, a double quote, an angle bracket, or an unmatched ")" that is
+ * not followed by more path. An apostrophe is part of the path (URLs keep it unencoded), and
+ * a trailing one is given back as prose. Once a "?" or "#" starts the query or fragment,
+ * everything up to the next whitespace belongs to the URL, apart from trailing punctuation,
+ * so no part of the query is left behind as prose. Inside link text (`destEnd` given), the
+ * "](" that closes the link also ends the URL.
  */
-function bareUrlEnd(text: string, start: number, inLinkText: boolean): number {
+function bareUrlEnd(text: string, start: number, destEnd: DestEndFinder | undefined): number {
   let end = start;
   let depth = 0;
   while (end < text.length) {
     const char = text.charAt(end);
     const next = text.charAt(end + 1);
     if (char === "?" || char === "#" || (char === "\\" && (next === "?" || next === "#"))) {
-      return queryEnd(text, end, inLinkText);
+      return queryEnd(text, end, destEnd);
     }
     if (char === "\\") {
       end += end + 1 < text.length ? 2 : 1;
       continue;
     }
-    if (inLinkText && closesLinkText(text, end)) break;
-    if (/\s/.test(char) || char === "<" || char === ">" || char === '"' || char === "'") break;
+    if (closesLinkText(text, end, destEnd)) break;
+    if (/\s/.test(char) || char === "<" || char === ">" || char === '"') break;
     if (char === "(") depth += 1;
     if (char === ")") {
-      if (depth === 0) break;
-      depth -= 1;
+      if (depth === 0 && !PATH_AFTER_PAREN.test(next)) break;
+      depth = Math.max(0, depth - 1);
     }
     end += 1;
   }
-  while (end > start && /[.,;:!?]$/.test(text.slice(start, end))) end -= 1;
+  while (end > start && /[.,;:!?']/.test(text.charAt(end - 1))) end -= 1;
   return end;
 }
 
-function queryEnd(text: string, queryStart: number, inLinkText: boolean): number {
+function queryEnd(text: string, queryStart: number, destEnd: DestEndFinder | undefined): number {
   let end = queryStart;
   while (end < text.length) {
     const char = text.charAt(end);
     if (/\s/.test(char) || WIDE_PUNCTUATION.test(char)) break;
-    if (inLinkText && closesLinkText(text, end)) break;
+    if (closesLinkText(text, end, destEnd)) break;
     end += char === "\\" ? 2 : 1;
   }
   end = Math.min(end, text.length);

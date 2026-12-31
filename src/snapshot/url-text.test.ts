@@ -132,3 +132,57 @@ test("unquoted and less common URL attributes drop their query", () => {
   );
   assert.equal(out, `<a href=/a?…>x</a> <button formaction="/go?…"> <video poster='/p.png?…'>`);
 });
+
+test("an apostrophe in a URL's path does not end the URL", () => {
+  const cases: [string, string][] = [
+    [`Visit https://a.test/it's?q=${SECRET} now`, "Visit https://a.test/it's?… now"],
+    [
+      `[https://a.test/it's?q=${SECRET}](https://a.test/it's?q=${SECRET})`,
+      "[https://a.test/it's?…](https://a.test/it's?…)",
+    ],
+    [`see https://a.test/(x)'s?q=${SECRET}.`, "see https://a.test/(x)'s?…."],
+    [`'https://a.test/what's-new?q=${SECRET}'`, "'https://a.test/what's-new?…'"],
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(shortenUrlsInText(input), expected);
+  }
+  assert.equal(
+    shortenUrlsInText("'https://a.test/plain' and https://a.test/it's"),
+    "'https://a.test/plain' and https://a.test/it's",
+  );
+});
+
+test("an unmatched closing parenthesis inside a URL's path does not end the URL", () => {
+  assert.equal(shortenUrlsInText(`go https://a.test/p)x?q=${SECRET} now`), "go https://a.test/p)x?… now");
+  assert.equal(shortenUrlsInText(`(see https://a.test/p)`), "(see https://a.test/p)");
+  assert.equal(shortenUrlsInText(`(see https://a.test/p), then`), "(see https://a.test/p), then");
+});
+
+test("a URL right after a backslash that is not an escape is still shortened", () => {
+  assert.equal(shortenUrlsInText(`\\https://a.test/p?q=${SECRET}`), "\\https://a.test/p?…");
+});
+
+test("very long lines are shortened in linear time", () => {
+  const size = 200_000;
+  const inputs = [
+    "](".repeat(size / 2),
+    "[](".repeat(size / 3),
+    "](<".repeat(size / 3),
+    "a.".repeat(size / 2),
+    "a1".repeat(size / 2),
+    "x-".repeat(size / 2),
+    `[https://h.test/?${"](".repeat(size / 2)}`,
+    `https://h.test/p${".".repeat(size)}`,
+    `https://h.test/p?${".".repeat(size)}`,
+    'href="'.repeat(size / 6),
+    "(".repeat(size),
+    `[x](${"(".repeat(size)}`,
+    "\\".repeat(size),
+  ];
+  for (const input of inputs) {
+    const started = performance.now();
+    shortenUrlsInText(input);
+    const elapsed = performance.now() - started;
+    assert.ok(elapsed < 1_500, `${input.slice(0, 12)}… took ${Math.round(elapsed).toString()} ms`);
+  }
+});
