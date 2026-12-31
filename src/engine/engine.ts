@@ -160,7 +160,7 @@ export class Engine implements AgentApi, OwnerApi {
     if (typeof url !== "string" || url.length === 0) throw new EngineError("Pass the URL to open.");
     if (profile !== undefined && typeof profile !== "string")
       throw new EngineError("profile must be a name.");
-    const verdict = (await this.#deps.policy()).checkUrl(url);
+    const verdict = (await this.#rules()).checkUrl(url);
     if (verdict.effect === "deny") throw new EngineError(`Cannot open this URL: ${verdict.reason}`);
     const session = this.#create(url, profile, false);
     return this.#locked(session, async () => {
@@ -268,9 +268,18 @@ export class Engine implements AgentApi, OwnerApi {
     profile?: string;
   }): Promise<Result> {
     this.#assertOpen();
-    const recipe = await this.#deps.recipes.load(input.recipe);
+    let recipe: Recipe;
+    try {
+      recipe = await this.#deps.recipes.load(input.recipe);
+    } catch (error) {
+      throw safeError(
+        error,
+        "Could not load the recipe. List recipes and try again.",
+        paramValues(input.params),
+      );
+    }
     const url = input.url ?? recipe.startUrl;
-    const verdict = (await this.#deps.policy()).checkUrl(url);
+    const verdict = (await this.#rules()).checkUrl(url);
     if (verdict.effect === "deny") throw new EngineError(`Cannot open this URL: ${verdict.reason}`);
     const session = this.#create(url, input.profile, true);
     const params = input.params;
@@ -444,7 +453,7 @@ export class Engine implements AgentApi, OwnerApi {
     if (typeof input.profile !== "string" || !/^[a-z0-9-]{1,40}$/.test(input.profile)) {
       throw new EngineError("Use a profile name of 1 to 40 lowercase letters, digits and hyphens.");
     }
-    const verdict = (await this.#deps.policy()).checkUrl(input.url);
+    const verdict = (await this.#rules()).checkUrl(input.url);
     if (verdict.effect === "deny") throw new EngineError(`Cannot open this URL: ${verdict.reason}`);
     if (this.#logins.has(input.profile)) {
       throw new EngineError(`A login window for ${input.profile} is already open. Finish it with loginDone.`);
@@ -459,6 +468,8 @@ export class Engine implements AgentApi, OwnerApi {
     this.#logins.delete(input.profile);
     try {
       await this.#deps.vault.save(input.profile, await window.exportLogin());
+    } catch (error) {
+      throw safeError(error, `Could not save the login for ${input.profile}. Log in again.`);
     } finally {
       await window.close().catch(() => undefined);
     }
@@ -753,9 +764,7 @@ export class Engine implements AgentApi, OwnerApi {
     const checkpoints = new Checkpoints();
     session.replay = checkpoints;
     const browser = this.#browser(session);
-    const secrets = Object.values(params).flatMap((value) =>
-      typeof value === "string" ? [value] : Array.isArray(value) ? value : [],
-    );
+    const secrets = paramValues(params);
     const outcome = { denied: false };
     const run = async (action: Action): Promise<void> => {
       {
@@ -910,6 +919,15 @@ export class Engine implements AgentApi, OwnerApi {
     return session;
   }
 
+  /** The owner's rules, with a load failure reported like any other error. */
+  async #rules(): Promise<Policy> {
+    try {
+      return await this.#deps.policy();
+    } catch (error) {
+      throw safeError(error, "Could not load the security rules. Check security.json and try again.");
+    }
+  }
+
   #assertOpen(): void {
     if (this.#closed) throw new EngineError("Nibble is shutting down. Try again in a moment.");
   }
@@ -973,9 +991,7 @@ export class Engine implements AgentApi, OwnerApi {
 
   /** An error safe to show: never a typed value. */
   #failure(session: Session, error: unknown, fallback: string): EngineError {
-    if (error instanceof EngineError) return error;
-    const text = message(error);
-    return new EngineError(text === "" ? fallback : this.#scrub(session, text));
+    return safeError(error, fallback, session.steps.map((item) => item.step.action).flatMap(valuesOf));
   }
 
   #scrub(session: Session, text: string, extra: Action[] = []): string {
@@ -992,6 +1008,20 @@ interface Outcome {
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : "";
+}
+
+/** An error safe to show: its own message with any typed value hidden, or the fallback when it has none. */
+function safeError(error: unknown, fallback: string, secrets: Iterable<string> = []): EngineError {
+  if (error instanceof EngineError) return error;
+  const text = message(error);
+  return new EngineError(text === "" ? fallback : scrub(text, secrets));
+}
+
+/** The typed values in a replay's parameters. */
+function paramValues(params: Record<string, ParamValue>): string[] {
+  return Object.values(params).flatMap((value) =>
+    typeof value === "string" ? [value] : Array.isArray(value) ? value : [],
+  );
 }
 
 /** What must not change between the request and the approval: the document, the targets and the form's values. */
