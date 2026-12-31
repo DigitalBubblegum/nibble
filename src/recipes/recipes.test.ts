@@ -911,3 +911,74 @@ test("an older recipe file that stored a chosen click loads with that choice as 
   assert.deepEqual(replayed, { ok: true });
   assert.deepEqual(sent, [{ kind: "click", ref: "r1" }]);
 });
+
+test("the loader refuses a click that carries a parameter on a button or link", async () => {
+  const { dir, recipes } = await tempRecipes();
+  for (const [name, role, label] of [
+    ["button-param", "button", "Submit"],
+    ["link-param", "link", "Home"],
+  ] as const) {
+    await writeFile(
+      join(dir, `${name}.json`),
+      JSON.stringify({
+        version: 1,
+        name,
+        startUrl: START,
+        params: { x: label },
+        steps: [{ kind: "click", target: key(role, label), param: "x" }],
+      }),
+      "utf8",
+    );
+    await assert.rejects(
+      () => recipes.load(name),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /malformed|invalid|parameter|click/i);
+        assert.match(error.message, new RegExp(role, "i"));
+        return true;
+      },
+    );
+  }
+});
+
+test("two radio clicks in the same group keep only the last choice", async () => {
+  const { recipes } = await tempRecipes();
+  const saved = await recipes.save("relocate", START, [
+    { action: { kind: "click", ref: "e1" }, target: key("radio", "Yes", 0, "Relocate") },
+    { action: { kind: "click", ref: "e2" }, target: key("radio", "No", 0, "Relocate") },
+  ]);
+  assert.equal(saved.steps.length, 1);
+  assert.deepEqual(Object.keys(saved.params), ["relocate"]);
+  const step = saved.steps[0];
+  assert.ok(step !== undefined && step.kind === "click");
+  assert.equal(step.param, "relocate");
+  assert.equal(step.target.label, "");
+  assert.equal(JSON.stringify(saved).includes("Yes"), false);
+  assert.equal(JSON.stringify(saved).includes("No"), false);
+
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    saved,
+    { relocate: "Yes" },
+    () => page(START, [element("r1", key("radio", "Yes", 0, "Relocate"))]),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(sent, [{ kind: "click", ref: "r1" }]);
+});
+
+test("two checkbox clicks stay as two recorded steps", async () => {
+  const { recipes } = await tempRecipes();
+  const saved = await recipes.save("boxes", START, [
+    { action: { kind: "click", ref: "e1" }, target: key("checkbox", "Morning", 0, "Weekdays") },
+    { action: { kind: "click", ref: "e2" }, target: key("checkbox", "Evening", 0, "Weekdays") },
+  ]);
+  assert.equal(saved.steps.length, 2);
+  assert.equal(
+    saved.steps.every((step) => step.kind === "click"),
+    true,
+  );
+});

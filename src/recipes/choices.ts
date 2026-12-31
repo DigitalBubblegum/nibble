@@ -22,6 +22,11 @@ export class RecipeChoices {
     return group === "" ? target.role : group;
   }
 
+  /** Same radio group, ignoring the chosen label. */
+  radioGroupId(target: ElementKey): string {
+    return JSON.stringify(["radio", target.group ?? "", target.frames]);
+  }
+
   addParam(target: ElementKey, params: Record<string, string>, taken: Set<string>): string {
     const label = this.fieldLabel(target);
     const param = this.names.uniqueParam(this.names.paramFromLabel(label), taken);

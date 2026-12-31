@@ -72,11 +72,13 @@ export class RecipeFile {
         if (typeof raw.param !== "string" || raw.param === "") {
           throw this.invalid(`step ${String(index + 1)} needs a parameter name`);
         }
+        if (!this.choices.isAnswer(target.role)) {
+          throw this.invalid(`step ${String(index + 1)} click on a ${target.role} cannot carry a parameter`);
+        }
         if (!Object.hasOwn(params, raw.param)) {
           throw this.invalid(`step ${String(index + 1)} refers to unknown parameter ${raw.param}`);
         }
-        const stored = this.choices.isAnswer(target.role) ? this.choices.blank(target) : target;
-        return { kind: "click", target: stored, param: raw.param };
+        return { kind: "click", target: this.choices.blank(target), param: raw.param };
       }
       if (this.choices.isAnswer(target.role)) {
         const param = this.choices.addParam(target, params, taken);

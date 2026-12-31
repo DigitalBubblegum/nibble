@@ -202,6 +202,17 @@ export class Recorder {
         last.set(id, index);
         return;
       }
+      if (kind === "click") {
+        const target = this.requireTarget(step);
+        if (target.role === "radio") {
+          const id = this.choices.radioGroupId(target);
+          const previous = last.get(id);
+          if (previous !== undefined) dropped.add(previous);
+          last.clear();
+          last.set(id, index);
+          return;
+        }
+      }
       last.clear();
     });
     return steps.filter((_, index) => !dropped.has(index));
