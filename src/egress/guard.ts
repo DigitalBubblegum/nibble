@@ -150,15 +150,56 @@ export class Guard implements Egress {
     if (ascii === "") {
       throw new Error("Refused host: invalid hostname. Pass a valid host.");
     }
-    return ascii.toLowerCase();
+    const canonical = ascii.toLowerCase().replace(/\.+$/u, "");
+    if (canonical === "") {
+      throw new Error("Refused host: invalid hostname. Pass a valid host.");
+    }
+    return canonical;
   }
 
   static #normalizeDenyDomain(domain: string): string {
-    try {
-      return Guard.#normalizeHost(domain);
-    } catch {
+    const trimmed = domain.trim();
+    if (
+      trimmed.length === 0 ||
+      trimmed.includes("*") ||
+      trimmed.includes("/") ||
+      trimmed.includes(":") ||
+      trimmed.includes("?") ||
+      trimmed.includes("#") ||
+      trimmed.includes("@") ||
+      trimmed.includes(" ")
+    ) {
       throw new Error("Invalid denyDomains entry. Use a valid domain name and start egress again.");
     }
+    let host: string;
+    try {
+      host = Guard.#normalizeHost(trimmed);
+    } catch (error) {
+      throw new Error("Invalid denyDomains entry. Use a valid domain name and start egress again.", {
+        cause: error,
+      });
+    }
+    if (!Guard.#isBareDomain(host)) {
+      throw new Error("Invalid denyDomains entry. Use a valid domain name and start egress again.");
+    }
+    return host;
+  }
+
+  static #isBareDomain(ascii: string): boolean {
+    if (ascii.length === 0 || ascii.length > 253) return false;
+    return ascii.split(".").every((label) => Guard.#isDomainLabel(label));
+  }
+
+  static #isDomainLabel(label: string): boolean {
+    if (label.length === 0 || label.length > 63) return false;
+    if (label.startsWith("-") || label.endsWith("-")) return false;
+    for (const char of label) {
+      const code = char.charCodeAt(0);
+      const digit = code >= 48 && code <= 57;
+      const letter = code >= 97 && code <= 122;
+      if (!digit && !letter && char !== "-") return false;
+    }
+    return true;
   }
 
   static #parseHttpUrl(url: string): URL {
