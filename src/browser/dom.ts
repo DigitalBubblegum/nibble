@@ -142,12 +142,63 @@ export function isTextInput(el: Element): boolean {
   return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
 }
 
-/** Values of password fields, including inside open shadow roots. */
+/**
+ * Whether a text box hides its characters the way a password box does,
+ * through `-webkit-text-security` or `text-security`. Such boxes are treated as password fields.
+ */
+export function hidesText(el: Element): boolean {
+  const textTypes = ["", "text", "search", "tel", "url", "email", "number"];
+  const textBox =
+    (el instanceof HTMLInputElement && textTypes.includes(el.type)) ||
+    el instanceof HTMLTextAreaElement ||
+    (el instanceof HTMLElement && el.isContentEditable);
+  if (!textBox) return false;
+  const style = getComputedStyle(el);
+  return [style.getPropertyValue("-webkit-text-security"), style.getPropertyValue("text-security")].some(
+    (value) => value.trim() !== "" && value.trim() !== "none",
+  );
+}
+
+/**
+ * Values of password fields, and of text boxes that hide their characters,
+ * including inside open shadow roots. Each hidden value is also given as the page shows it
+ * elsewhere: with whitespace collapsed, and line by line.
+ * Like every function here it runs inside the page, so it repeats the check in `hidesText`
+ * rather than calling it.
+ */
 export function passwordValues(): string[] {
+  const textTypes = ["", "text", "search", "tel", "url", "email", "number"];
+  const hides = (el: Element): boolean => {
+    const style = getComputedStyle(el);
+    return [style.getPropertyValue("-webkit-text-security"), style.getPropertyValue("text-security")].some(
+      (value) => value.trim() !== "" && value.trim() !== "none",
+    );
+  };
   const values: string[] = [];
+  const add = (text: string): void => {
+    const forms = [text, text.trim(), text.replace(/\s+/g, " ").trim()];
+    for (const line of text.split(/\n/)) forms.push(line.replace(/\s+/g, " ").trim());
+    for (const form of forms) if (form.length > 0 && !values.includes(form)) values.push(form);
+  };
   const visit = (root: Document | ShadowRoot): void => {
     for (const input of root.querySelectorAll('input[type="password"]')) {
       if (input instanceof HTMLInputElement && input.value.length > 0) values.push(input.value);
+    }
+    for (const box of root.querySelectorAll("input, textarea, [contenteditable]")) {
+      if (!hides(box)) continue;
+      if (box instanceof HTMLInputElement && textTypes.includes(box.type)) {
+        add(box.value);
+      } else if (box instanceof HTMLTextAreaElement) {
+        add(box.value);
+      } else if (box instanceof HTMLElement && box.isContentEditable) {
+        // innerText follows the hidden rendering, so the forms come from the DOM: the whole text,
+        // each text node and each child element, as content lines and labels show them.
+        add(box.textContent);
+        const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node !== null; node = walker.nextNode())
+          add(node.textContent ?? "");
+        for (const child of box.querySelectorAll("*")) add(child.textContent);
+      }
     }
     for (const host of root.querySelectorAll("*")) {
       if (host.shadowRoot) visit(host.shadowRoot);
