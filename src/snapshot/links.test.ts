@@ -162,6 +162,15 @@ test("reader markdown links with escaped parentheses drop the query and keep the
   assert.match(markdown, /\[Wiki\]\(https:\/\/jobs\.example\.test\/wiki\/Foo_\\\(bar\\\)\?…\)/);
 });
 
+test("a markdown link target escapes backslashes as well as parentheses", () => {
+  const state = pageState({
+    content: String.raw`[Path](/wiki/Foo\\bar?token=${TOKEN})`,
+  });
+  const markdown = render(state, httpOptions);
+  assert.equal(markdown.includes(TOKEN), false, markdown);
+  assert.equal(markdown.includes(String.raw`/wiki/Foo\\bar`), true, markdown);
+});
+
 test("a query that contains an escaped parenthesis does not leak the rest of the query", () => {
   const state = pageState({
     content: `[QueryParen](https://jobs.example.test/path?q=a\\)b&token=${TOKEN})`,
@@ -223,6 +232,59 @@ test("select options keep their exact labels so a choice can still be matched", 
   const markdown = render(state, browserOptions);
   assert.equal(markdown.includes(first), true, markdown);
   assert.equal(markdown.includes(second), true, markdown);
+});
+
+test("an escaped Wikipedia markdown link keeps the path and drops the query", () => {
+  const state = pageState({
+    content: "[Mercury](https://en.wikipedia.org/wiki/Mercury_\\(planet\\)?lang=en)",
+  });
+  const markdown = render(state, httpOptions);
+  assert.equal(markdown.includes("Mercury_\\(planet\\)"), true, markdown);
+  assert.equal(markdown.includes("?…"), true, markdown);
+  assert.equal(markdown.includes("lang=en"), false, markdown);
+});
+
+test("an unescaped Wikipedia markdown link with balanced parens drops query and fragment", () => {
+  const state = pageState({
+    content: "[Mercury](https://en.wikipedia.org/wiki/Mercury_(planet)?lang=en#x)",
+  });
+  const markdown = render(state, httpOptions);
+  assert.equal(markdown.includes("lang=en"), false, markdown);
+  assert.equal(markdown.includes("#x"), false, markdown);
+  assert.equal(markdown.includes("?…"), true, markdown);
+  assert.match(markdown, /Mercury_(\\\()?planet(\\\))?/);
+});
+
+test("a bare Wikipedia URL in text drops the query and fragment", () => {
+  const state = pageState({
+    content: "See https://en.wikipedia.org/wiki/Mercury_(planet)?lang=en#x for the orbit.",
+  });
+  const markdown = render(state, httpOptions);
+  assert.equal(markdown.includes("lang=en"), false, markdown);
+  assert.equal(markdown.includes("#x"), false, markdown);
+  assert.equal(markdown.includes("https://en.wikipedia.org/wiki/Mercury_(planet)"), true, markdown);
+  assert.equal(markdown.includes("?…"), true, markdown);
+});
+
+test("a bare URL with escaped parentheses drops the query and keeps the path", () => {
+  const state = pageState({
+    content: "See https://en.wikipedia.org/wiki/Mercury_\\(planet\\)?lang=en#x now",
+  });
+  const markdown = render(state, httpOptions);
+  assert.equal(markdown.includes("lang=en"), false, markdown);
+  assert.equal(markdown.includes("#x"), false, markdown);
+  assert.equal(markdown.includes("Mercury_/(planet/)"), false, markdown);
+  assert.equal(markdown.includes("Mercury_\\(planet\\)"), true, markdown);
+  assert.equal(markdown.includes("?…"), true, markdown);
+});
+
+test("a bare URL inside prose parentheses keeps the closing paren as prose", () => {
+  const state = pageState({
+    content: "(see https://ex.test/a?b=1)",
+  });
+  const markdown = render(state, httpOptions);
+  assert.equal(markdown.includes("b=1"), false, markdown);
+  assert.equal(markdown.includes("(see https://ex.test/a?…)"), true, markdown);
 });
 
 test("a listing capture keeps element keys while rendered output hides query strings", async () => {

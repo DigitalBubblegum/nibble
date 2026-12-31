@@ -140,7 +140,7 @@ function unescapeMarkdownUrl(value: string): string {
 }
 
 function escapeMarkdownUrl(value: string): string {
-  return value.replace(/[()]/g, "\\$&");
+  return value.replace(/\\/g, "\\\\").replace(/[()]/g, "\\$&");
 }
 
 function replaceBareUrls(text: string): string {
@@ -163,7 +163,7 @@ function replaceBareUrls(text: string): string {
     }
     const end = bareUrlEnd(text, start);
     out += text.slice(index, start);
-    out += shortenUrl(text.slice(start, end));
+    out += shortenBareUrl(text.slice(start, end));
     index = end;
   }
   return out;
@@ -181,6 +181,10 @@ function bareUrlEnd(text: string, start: number): number {
   let depth = 0;
   while (end < text.length) {
     const char = text.charAt(end);
+    if (char === "\\") {
+      end += end + 1 < text.length ? 2 : 1;
+      continue;
+    }
     if (/\s/.test(char) || char === "<" || char === ">" || char === '"' || char === "'") break;
     if (char === "(") depth += 1;
     if (char === ")") {
@@ -191,6 +195,12 @@ function bareUrlEnd(text: string, start: number): number {
   }
   while (end > start && /[.,;:!?]$/.test(text.slice(start, end))) end -= 1;
   return end;
+}
+
+function shortenBareUrl(value: string): string {
+  const escaped = /\\[()\\]/.test(value);
+  const shortened = shortenUrl(unescapeMarkdownUrl(value));
+  return escaped ? escapeMarkdownUrl(shortened) : shortened;
 }
 
 function shortenAbsoluteUrl(value: string): string | undefined {
