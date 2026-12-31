@@ -87,3 +87,48 @@ test("an attribute value keeps its whole query out even when it holds the other 
   const out = shortenUrlsInText(`<a href="/a?x='1'&token=${SECRET}">go</a>`);
   assert.equal(out, '<a href="/a?…">go</a>');
 });
+
+test("a link-like sequence inside a bare URL's query does not end the URL", () => {
+  for (const input of [
+    `https://a.test/?a=](x)${SECRET}`,
+    `see https://a.test/p?a=1](y)&b=${SECRET} end`,
+    `https://a.test/p#](x)${SECRET}`,
+    String.raw`[https://a.test/?a=\](x)${SECRET}](https://a.test/p)`,
+  ]) {
+    const out = shortenUrlsInText(input);
+    assert.equal(out.includes(SECRET), false, out);
+  }
+  assert.equal(
+    shortenUrlsInText(String.raw`[https://a.test/?a=\](x)${SECRET}](https://a.test/p)`),
+    "[https://a.test/?…](https://a.test/p)",
+  );
+});
+
+test("a bare URL in inline code or before full-width punctuation leaves the text after it", () => {
+  assert.equal(
+    shortenUrlsInText(`Call \`https://api.test/v1/items?key=${SECRET}\` first`),
+    "Call `https://api.test/v1/items?…` first",
+  );
+  assert.equal(
+    shortenUrlsInText(`见https://ex.test/a?t=${SECRET}。然后继续`),
+    "见https://ex.test/a?…。然后继续",
+  );
+});
+
+test("an angle-bracket link target with an escaped > drops its whole query", () => {
+  const out = shortenUrlsInText(String.raw`![](</i.png?t=a b\>${SECRET}>)`);
+  assert.equal(out.includes(SECRET), false, out);
+  assert.equal(out, "![](</i.png?…>)");
+});
+
+test("a relative reference definition drops its query", () => {
+  const out = shortenUrlsInText(`[ref]: /p?t=${SECRET} "Title"`);
+  assert.equal(out, '[ref]: /p?… "Title"');
+});
+
+test("unquoted and less common URL attributes drop their query", () => {
+  const out = shortenUrlsInText(
+    `<a href=/a?t=${SECRET}>x</a> <button formaction="/go?t=${SECRET}"> <video poster='/p.png?t=${SECRET}'>`,
+  );
+  assert.equal(out, `<a href=/a?…>x</a> <button formaction="/go?…"> <video poster='/p.png?…'>`);
+});

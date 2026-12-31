@@ -50,44 +50,92 @@ export function shortenUrl(value: string): string {
 
 /** Shorten every rendered URL in markdown, HTML attributes or bare text. */
 export function shortenUrlsInText(text: string): string {
-  const out = text.replace(
-    /\b((?:href|src|action)\s*=\s*)(["'])(.*?)\2/gi,
-    (_match, open: string, mark: string, url: string) => `${open}${mark}${shortenUrl(url)}${mark}`,
-  );
-  return replaceMarkdownUrls(out);
+  const out = text
+    .replace(
+      /\b((?:href|src|action|formaction|poster)\s*=\s*)(?:(["'])(.*?)\2|([^\s"'>]+))/gi,
+      (
+        match,
+        open: string,
+        mark: string | undefined,
+        quoted: string | undefined,
+        bare: string | undefined,
+      ) => {
+        if (mark !== undefined && quoted !== undefined) return `${open}${mark}${shortenUrl(quoted)}${mark}`;
+        if (bare !== undefined) return `${open}${shortenUrl(bare)}`;
+        return match;
+      },
+    )
+    .replace(/^(\s{0,3}\[[^\]\n]+\]:[ \t]*)(<[^>\n]*>|[^\s<]+)/gm, (_match, open: string, url: string) =>
+      url.startsWith("<") ? `${open}<${shortenUrl(url.slice(1, -1))}>` : `${open}${shortenUrl(url)}`,
+    );
+  return replaceUrls(out);
 }
 
+const URL_START = /(?<![A-Za-z])(?:[a-z][a-z\d+.-]*:\/\/|mailto:)/iy;
+
 /**
- * Walk the text once. A closed markdown link target is shortened as a target, and the text
- * between targets (including link text) is shortened as bare text, so neither pass runs
- * across the other. An unclosed "](" is plain text.
+ * Walk the text once, left to right. A bare URL is consumed whole, so a "](" inside its
+ * query cannot start a link target. A closed markdown link target is shortened as a target.
+ * Square brackets are counted so a URL that is link text stops at the "](" that ends it.
  */
-function replaceMarkdownUrls(text: string): string {
+function replaceUrls(text: string): string {
   let out = "";
   let plainStart = 0;
-  let index = 0;
-  while (index < text.length) {
-    const start = text.indexOf("](", index);
-    if (start === -1) break;
-    const destStart = start + 2;
-    const destEnd = markdownDestEnd(text, destStart);
-    if (destEnd === -1) {
-      index = destStart;
+  let brackets = 0;
+  let i = 0;
+  while (i < text.length) {
+    const char = text.charAt(i);
+    if (char === "\\") {
+      i += 2;
       continue;
     }
-    out += `${replaceBareUrls(text.slice(plainStart, start))}](`;
-    out += shortenMarkdownDest(text.slice(destStart, destEnd));
-    plainStart = destEnd;
-    index = destEnd;
+    if (char === "[") {
+      brackets += 1;
+      i += 1;
+      continue;
+    }
+    if (char === "]") {
+      brackets = Math.max(0, brackets - 1);
+      const destEnd = text.charAt(i + 1) === "(" ? markdownDestEnd(text, i + 2) : -1;
+      if (destEnd === -1) {
+        i += 1;
+        continue;
+      }
+      out += `${text.slice(plainStart, i)}](${shortenMarkdownDest(text.slice(i + 2, destEnd))}`;
+      i = destEnd;
+      plainStart = destEnd;
+      continue;
+    }
+    URL_START.lastIndex = i;
+    if (URL_START.test(text)) {
+      const end = bareUrlEnd(text, i, brackets > 0);
+      out += `${text.slice(plainStart, i)}${shortenBareUrl(text.slice(i, end))}`;
+      i = end;
+      plainStart = end;
+      continue;
+    }
+    i += 1;
   }
-  return out + replaceBareUrls(text.slice(plainStart));
+  return out + text.slice(plainStart);
+}
+
+/** Index of the first unescaped `char` at or after `from`, or -1. */
+function indexOfUnescaped(text: string, char: string, from: number): number {
+  for (let i = from; i < text.length; i += 1) {
+    if (text.charAt(i) === "\\") {
+      i += 1;
+      continue;
+    }
+    if (text.charAt(i) === char) return i;
+  }
+  return -1;
 }
 
 function markdownDestEnd(text: string, destStart: number): number {
   let i = destStart;
   while (i < text.length && text[i] === " ") i += 1;
   if (text[i] === "<") {
-    const close = text.indexOf(">", i + 1);
+    const close = indexOfUnescaped(text, ">", i + 1);
     if (close === -1) return -1;
     const end = text.indexOf(")", close + 1);
     return end;
@@ -115,15 +163,15 @@ function shortenMarkdownDest(dest: string): string {
   const leading = dest.match(/^\s*/)?.[0] ?? "";
   const trimmed = dest.trim();
   if (trimmed.startsWith("<")) {
-    const close = trimmed.indexOf(">");
+    const close = indexOfUnescaped(trimmed, ">", 1);
     if (close !== -1) {
       const url = trimmed.slice(1, close);
-      return `${leading}<${shortenUrl(url)}>${replaceBareUrls(trimmed.slice(close + 1))}`;
+      return `${leading}<${shortenUrl(url)}>${replaceUrls(trimmed.slice(close + 1))}`;
     }
   }
   const space = firstUnescapedSpace(trimmed);
   const raw = space === -1 ? trimmed : trimmed.slice(0, space);
-  const rest = space === -1 ? "" : replaceBareUrls(trimmed.slice(space));
+  const rest = space === -1 ? "" : replaceUrls(trimmed.slice(space));
   return `${leading}${escapeMarkdownUrl(shortenUrl(unescapeMarkdownUrl(raw)))}${rest}`;
 }
 
@@ -147,45 +195,36 @@ function escapeMarkdownUrl(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/[()]/g, "\\$&");
 }
 
-function replaceBareUrls(text: string): string {
-  let out = "";
-  let index = 0;
-  while (index < text.length) {
-    const start = bareUrlStart(text, index);
-    if (start === -1) break;
-    const end = bareUrlEnd(text, start);
-    out += text.slice(index, start);
-    out += shortenBareUrl(text.slice(start, end));
-    index = end;
-  }
-  return out + text.slice(index);
-}
+/** Full-width punctuation ends a URL in text written without spaces, such as Chinese or Japanese. */
+const WIDE_PUNCTUATION = /[\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/;
 
-/** Any scheme:// or mailto:, even straight after an underscore, escape or digit. */
-function bareUrlStart(text: string, from: number): number {
-  const match = /(?<![A-Za-z])(?:[a-z][a-z\d+.-]*:\/\/|mailto:)/i.exec(text.slice(from));
-  if (!match) return -1;
-  return from + match.index;
+/** True when a "](" at `index` closes a markdown link, so link text that is a URL ends there. */
+function closesLinkText(text: string, index: number): boolean {
+  return (
+    text.charAt(index) === "]" && text.charAt(index + 1) === "(" && markdownDestEnd(text, index + 2) !== -1
+  );
 }
 
 /**
  * The path ends at whitespace, a quote, an angle bracket or an unmatched ")". Once a "?" or
  * "#" starts the query or fragment, everything up to the next whitespace belongs to the URL,
- * apart from trailing punctuation, so no part of the query is left behind as prose.
+ * apart from trailing punctuation, so no part of the query is left behind as prose. Inside
+ * link text, the "](" that closes the link also ends the URL.
  */
-function bareUrlEnd(text: string, start: number): number {
+function bareUrlEnd(text: string, start: number, inLinkText: boolean): number {
   let end = start;
   let depth = 0;
   while (end < text.length) {
     const char = text.charAt(end);
     const next = text.charAt(end + 1);
     if (char === "?" || char === "#" || (char === "\\" && (next === "?" || next === "#"))) {
-      return queryEnd(text, end);
+      return queryEnd(text, end, inLinkText);
     }
     if (char === "\\") {
       end += end + 1 < text.length ? 2 : 1;
       continue;
     }
+    if (inLinkText && closesLinkText(text, end)) break;
     if (/\s/.test(char) || char === "<" || char === ">" || char === '"' || char === "'") break;
     if (char === "(") depth += 1;
     if (char === ")") {
@@ -198,10 +237,16 @@ function bareUrlEnd(text: string, start: number): number {
   return end;
 }
 
-function queryEnd(text: string, queryStart: number): number {
+function queryEnd(text: string, queryStart: number, inLinkText: boolean): number {
   let end = queryStart;
-  while (end < text.length && !/\s/.test(text.charAt(end))) end += 1;
-  while (end > queryStart + 1 && /[.,;:!?)\]}"'>*_~]/.test(text.charAt(end - 1))) end -= 1;
+  while (end < text.length) {
+    const char = text.charAt(end);
+    if (/\s/.test(char) || WIDE_PUNCTUATION.test(char)) break;
+    if (inLinkText && closesLinkText(text, end)) break;
+    end += char === "\\" ? 2 : 1;
+  }
+  end = Math.min(end, text.length);
+  while (end > queryStart + 1 && /[.,;:!?)\]}"'>*_~`]/.test(text.charAt(end - 1))) end -= 1;
   return end;
 }
 
