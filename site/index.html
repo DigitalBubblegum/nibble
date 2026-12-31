@@ -168,9 +168,10 @@ Remote role<span class="wide"> on the payments team</span>.
       <section class="results" id="results" aria-labelledby="results-title">
         <h2 id="results-title">Results so far</h2>
         <p>
-          We measured the comparison tools first, on the project's practice pages, and kept every run. The
-          figure is how much the agent's context grew from its first turn to its last. It leaves out fixed
-          overhead, such as tool definitions, which the full report gives separately.
+          We measured two of the comparison tools first, screenshots and Playwright MCP, on the project's
+          practice pages. The report keeps every one of their runs, failures included. The figure is how much
+          the agent's context grew from its first turn to its last. It leaves out fixed overhead, such as tool
+          definitions, which the full report gives separately.
         </p>
         <!-- build:results -->
         <div class="table" role="region" aria-labelledby="results-caption" tabindex="0">
@@ -185,6 +186,7 @@ Remote role<span class="wide"> on the payments team</span>.
                 <th scope="col">Playwright MCP</th>
                 <th scope="col">agent-browser</th>
                 <th scope="col">Nibble</th>
+                <th scope="col">Nibble replay</th>
               </tr>
             </thead>
             <tbody>
@@ -198,7 +200,8 @@ Remote role<span class="wide"> on the payments team</span>.
                   <b>1,217 tokens</b><small>range 1,196 to 1,217</small
                   ><small>5 of 5 correct, median 4.9 s</small><small>$0.06 for all 5 runs</small>
                 </td>
-                <td class="none">Not in the report yet</td>
+                <td class="none">Not measured yet</td>
+                <td class="none">Coming soon: not run yet</td>
                 <td class="none">Coming soon: not run yet</td>
               </tr>
               <tr>
@@ -211,7 +214,8 @@ Remote role<span class="wide"> on the payments team</span>.
                   <b>506 tokens</b><small>range 506 to 507</small><small>5 of 5 correct, median 5.4 s</small
                   ><small>$0.04 for all 5 runs</small>
                 </td>
-                <td class="none">Not in the report yet</td>
+                <td class="none">Not measured yet</td>
+                <td class="none">Coming soon: not run yet</td>
                 <td class="none">Coming soon: not run yet</td>
               </tr>
               <tr>
@@ -224,7 +228,8 @@ Remote role<span class="wide"> on the payments team</span>.
                   <b>8,387 tokens</b><small>range 8,160 to 13,265</small
                   ><small>5 of 5 correct, median 23 s</small><small>$0.32 for all 5 runs</small>
                 </td>
-                <td class="none">Not in the report yet</td>
+                <td class="none">Not measured yet</td>
+                <td class="none">Coming soon: not run yet</td>
                 <td class="none">Coming soon: not run yet</td>
               </tr>
               <tr>
@@ -237,7 +242,8 @@ Remote role<span class="wide"> on the payments team</span>.
                   <b>1,702 tokens</b><small>range 1,623 to 1,716</small
                   ><small>5 of 5 correct, median 11 s</small><small>$0.09 for all 5 runs</small>
                 </td>
-                <td class="none">Not in the report yet</td>
+                <td class="none">Not measured yet</td>
+                <td class="none">Coming soon: not run yet</td>
                 <td class="none">Coming soon: not run yet</td>
               </tr>
               <tr>
@@ -250,7 +256,8 @@ Remote role<span class="wide"> on the payments team</span>.
                   <b>2,583 tokens</b><small>range 2,472 to 2,625</small
                   ><small>5 of 5 correct, median 14 s</small><small>$0.12 for all 5 runs</small>
                 </td>
-                <td class="none">Not in the report yet</td>
+                <td class="none">Not measured yet</td>
+                <td class="none">Coming soon: not run yet</td>
                 <td class="none">Coming soon: not run yet</td>
               </tr>
               <tr>
@@ -263,7 +270,8 @@ Remote role<span class="wide"> on the payments team</span>.
                   <b>6,847 tokens</b><small>range 6,369 to 21,351</small
                   ><small>5 of 5 correct, median 26 s</small><small>$0.36 for all 5 runs</small>
                 </td>
-                <td class="none">Not in the report yet</td>
+                <td class="none">Not measured yet</td>
+                <td class="none">Coming soon: not run yet</td>
                 <td class="none">Coming soon: not run yet</td>
               </tr>
             </tbody>
@@ -278,9 +286,7 @@ Remote role<span class="wide"> on the payments team</span>.
             60 runs in all, costing $7.87. Runs that failed or got an answer wrong: Screenshots, fill in ten
             job forms in one conversation: runs 1, 4 and 5. No run was dropped.
           </li>
-          <li>
-            The report says: The 80% target was not evaluated: Nibble or screenshot results are missing.
-          </li>
+          <li>The 80% target has not been evaluated, because Nibble has no results yet.</li>
         </ul>
         <!-- /build:results -->
         <ul class="caveats">
@@ -289,11 +295,11 @@ Remote role<span class="wide"> on the payments team</span>.
             computer-use tool that types whole words. Keep that in mind when comparing against it.
           </li>
           <li>
-            agent-browser's results are not in the committed report yet, so its column stays empty rather than
-            show figures from anywhere else.
+            agent-browser has not been measured yet. A first try failed because it was not installed, and
+            those runs were left out of the report.
           </li>
           <li>
-            Nibble's column fills in after its first measured run. Until then there is no savings figure, and
+            Nibble's columns fill in after its first measured runs. Until then there is no savings figure, and
             the saving in the plan is a target, not a claim.
           </li>
         </ul>
@@ -314,17 +320,25 @@ Remote role<span class="wide"> on the payments team</span>.
           Nibble is not on npm yet. You need Node 24 or later, Git, and macOS or Linux. These steps download
           the code and its own copy of Chromium, and build it:
         </p>
-        <pre><code>git clone https://github.com/DigitalBubblegum/nibble.git
+        <pre
+          tabindex="0"
+          aria-label="Install commands"
+        ><code>git clone https://github.com/DigitalBubblegum/nibble.git
 cd nibble
 npm ci
 npx playwright install chromium
 npm run build</code></pre>
         <p>Then connect it to your AI app. For Claude Code, run this in the same folder:</p>
-        <pre><code>claude mcp add --scope user nibble -- node "$PWD/dist/cli/index.js" mcp</code></pre>
+        <pre
+          tabindex="0"
+          aria-label="Connect to Claude Code"
+        ><code>claude mcp add --scope user nibble -- node "$PWD/dist/cli/index.js" mcp</code></pre>
         <p>
           Any other app that runs local MCP servers takes the command <code>node</code> with the arguments
-          <code>/absolute/path/to/nibble/dist/cli/index.js mcp</code>. Nibble starts its browser and a small
-          background process the first time the app calls it.
+          <code>/absolute/path/to/nibble/dist/cli/index.js mcp</code>. Nibble starts a small background
+          process when your app starts it, and opens its browser with the first page. On Linux, if Chromium is
+          missing system libraries, run <code>npx playwright install --with-deps chromium</code> instead; it
+          asks for your password.
         </p>
         <!-- TODO(13-site): link the setup guide (docs/setup.md) here once it is on main. -->
       </section>
@@ -336,12 +350,15 @@ npm run build</code></pre>
           the <code>claude</code> command line and spends your own Claude usage, so it says how many runs it
           plans and asks before it starts.
         </p>
-        <pre><code>node bench/run.ts --arm screenshots --max-budget-usd 2
+        <pre
+          tabindex="0"
+          aria-label="Benchmark commands"
+        ><code>node bench/run.ts --arm screenshots --max-budget-usd 2
 node bench/run.ts --arm playwright-mcp --max-budget-usd 2
 node bench/make-report.ts --in bench/results/screenshots-….json \
   --in bench/results/playwright-mcp-….json --json bench/report.json --md bench/report.md</code></pre>
         <p>
-          <code>--max-budget-usd</code> stops any single run that would cost more than that amount. The
+          <code>--max-budget-usd</code> stops any single run once it has spent about that amount. The
           <a href="https://github.com/DigitalBubblegum/nibble/blob/main/bench/README.md">benchmark guide</a>
           has the details.
         </p>
@@ -423,8 +440,8 @@ node bench/make-report.ts --in bench/results/screenshots-….json \
       <section class="live" aria-labelledby="live-title">
         <h2 id="live-title">Watch it get built</h2>
         <p id="live-summary" role="status">
-          Each piece links to its plan or its code on GitHub. Without JavaScript, the list shows the state on
-          31 December 2026.
+          Each piece links to its plan or its code on GitHub. Without JavaScript, the list shows the state
+          when this page was published.
         </p>
         <ul>
           <li data-feature="00-scaffold" data-state="done">

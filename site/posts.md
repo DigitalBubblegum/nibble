@@ -8,9 +8,9 @@ On our practice job form, an agent working from screenshots grew its context by 
 
 ## X
 
-> AI agents fill in web forms by looking at screenshots. That's slow and burns tokens.
+> Many AI agents fill in web forms by looking at screenshots. That's slow and burns tokens.
 >
-> Nibble is an open source browser layer that hands the agent each page as short text instead. We measured the existing tools first, and published every run.
+> Nibble is an open source browser layer that hands the agent each page as short text instead. We measured two existing tools first and published every one of their runs.
 >
 > [figure sentence above]
 >
@@ -20,7 +20,7 @@ On our practice job form, an agent working from screenshots grew its context by 
 
 > I'm building Nibble, an open source browser layer for AI agents. Instead of screenshots, it gives the agent a short text description of each page, fills in many fields in one step, and can replay a form it has done before.
 >
-> Before claiming anything, we benchmarked the baselines on practice pages and committed every run, including the failures. [figure sentence above]
+> Before claiming anything, we benchmarked two of the baselines on practice pages and committed every one of their runs, including the failures. [figure sentence above]
 >
 > Nibble's own run is next, and the result goes on the site whichever way it goes. It's early: you can build it from source today, and there's a waitlist if you want to hear when it's ready.
 >

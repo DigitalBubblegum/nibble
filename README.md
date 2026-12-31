@@ -18,21 +18,21 @@ The [benchmark](bench/README.md) runs Claude Code against local practice pages a
 <!-- build:results -->
 Context tokens per task, median of correct runs (lower is better):
 
-| Task | Screenshots | Playwright MCP | agent-browser | Nibble |
-|---|---|---|---|---|
-| Find a fact in an article | 1,811 tokens (5 of 5 correct; $0.11 for all 5 runs) | 1,217 tokens (5 of 5 correct; $0.06 for all 5 runs) | Not in the report yet | Coming soon: not run yet |
-| Find a fact in a single-page app | 1,753 tokens (5 of 5 correct; $0.06 for all 5 runs) | 506 tokens (5 of 5 correct; $0.04 for all 5 runs) | Not in the report yet | Coming soon: not run yet |
-| Fill in a job form | 26,623 tokens (5 of 5 correct; $1.09 for all 5 runs) | 8,387 tokens (5 of 5 correct; $0.32 for all 5 runs) | Not in the report yet | Coming soon: not run yet |
-| Fill in a form inside a frame | 10,970 tokens (5 of 5 correct; $0.38 for all 5 runs) | 1,702 tokens (5 of 5 correct; $0.09 for all 5 runs) | Not in the report yet | Coming soon: not run yet |
-| Fill in a three-step form | 14,775 tokens (5 of 5 correct; $0.50 for all 5 runs) | 2,583 tokens (5 of 5 correct; $0.12 for all 5 runs) | Not in the report yet | Coming soon: not run yet |
-| Fill in ten job forms in one conversation | 100,807 tokens (2 of 5 correct; $4.74 for all 5 runs) | 6,847 tokens (5 of 5 correct; $0.36 for all 5 runs) | Not in the report yet | Coming soon: not run yet |
+| Task | Screenshots | Playwright MCP | agent-browser | Nibble | Nibble replay |
+|---|---|---|---|---|---|
+| Find a fact in an article | 1,811 tokens (5 of 5 correct; $0.11 for all 5 runs) | 1,217 tokens (5 of 5 correct; $0.06 for all 5 runs) | Not measured yet | Coming soon: not run yet | Coming soon: not run yet |
+| Find a fact in a single-page app | 1,753 tokens (5 of 5 correct; $0.06 for all 5 runs) | 506 tokens (5 of 5 correct; $0.04 for all 5 runs) | Not measured yet | Coming soon: not run yet | Coming soon: not run yet |
+| Fill in a job form | 26,623 tokens (5 of 5 correct; $1.09 for all 5 runs) | 8,387 tokens (5 of 5 correct; $0.32 for all 5 runs) | Not measured yet | Coming soon: not run yet | Coming soon: not run yet |
+| Fill in a form inside a frame | 10,970 tokens (5 of 5 correct; $0.38 for all 5 runs) | 1,702 tokens (5 of 5 correct; $0.09 for all 5 runs) | Not measured yet | Coming soon: not run yet | Coming soon: not run yet |
+| Fill in a three-step form | 14,775 tokens (5 of 5 correct; $0.50 for all 5 runs) | 2,583 tokens (5 of 5 correct; $0.12 for all 5 runs) | Not measured yet | Coming soon: not run yet | Coming soon: not run yet |
+| Fill in ten job forms in one conversation | 100,807 tokens (2 of 5 correct; $4.74 for all 5 runs) | 6,847 tokens (5 of 5 correct; $0.36 for all 5 runs) | Not measured yet | Coming soon: not run yet | Coming soon: not run yet |
 
 - Model and tools: claude-sonnet-5-6 on 2026-12-30, with @playwright/mcp 0.0.88, claude-code 2.1.358.
 - 60 runs in all, costing $7.87. Runs that failed or got an answer wrong: Screenshots, fill in ten job forms in one conversation: runs 1, 4 and 5. No run was dropped.
-- The report says: The 80% target was not evaluated: Nibble or screenshot results are missing.
+- The 80% target has not been evaluated, because Nibble has no results yet.
 <!-- /build:results -->
 
-The screenshots arm presses one key per call, so typing costs it more than a computer-use tool that types whole words. agent-browser's results are not in the committed report yet. Nibble's column fills in after its first measured run.
+The screenshots arm presses one key per call, so typing costs it more than a computer-use tool that types whole words. agent-browser has not been measured yet: a first try failed because it was not installed, and those runs were left out of the report. Nibble's columns fill in after its first measured runs.
 
 ## Try it
 
@@ -47,7 +47,7 @@ npm run build
 claude mcp add --scope user nibble -- node "$PWD/dist/cli/index.js" mcp
 ```
 
-Other apps that run local MCP servers take the command `node` with the arguments `/absolute/path/to/nibble/dist/cli/index.js mcp`.
+Other apps that run local MCP servers take the command `node` with the arguments `/absolute/path/to/nibble/dist/cli/index.js mcp`. On Linux, if Chromium is missing system libraries, use `npx playwright install --with-deps chromium`.
 
 ## Approvals and rules
 
@@ -62,7 +62,7 @@ Filling in password fields is always refused. The file also takes allowed and de
 ## Security limits
 
 - Page text is untrusted. Nibble drops hidden text and labels page content as untrusted. This reduces prompt injection; it does not prevent it. The approval rules are the real control.
-- Agents get no approve tool, and owner commands require an interactive terminal. An agent with unrestricted shell access running as the same user could still defeat this.
+- Agents get no approve tool. The owner commands, in the command line that is still in review, are specified to refuse to run without an interactive terminal. An agent with unrestricted shell access running as the same user could still defeat this.
 - Saved logins, typed values and upload contents never appear in results, logs or recipes. The one exception is current field values in a snapshot, with password values always masked.
 - Not in v1: Windows, CAPTCHA solving, bot-detection evasion, attaching to an existing browser.
 

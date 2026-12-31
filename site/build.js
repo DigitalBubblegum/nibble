@@ -14,6 +14,7 @@ export const ARMS = [
   { id: "playwright-mcp", name: "Playwright MCP" },
   { id: "agent-browser", name: "agent-browser" },
   { id: "nibble", name: "Nibble" },
+  { id: "nibble-replay", name: "Nibble replay" },
 ];
 
 const TASKS = [
@@ -56,6 +57,10 @@ export function parseReport(text) {
     fail("totals missing");
   }
   if (!isRecord(value.target80) || typeof value.target80.reason !== "string") fail("target80 missing");
+  // The site has no wording for an evaluated target yet, so it refuses to guess one.
+  if (value.target80.met !== null) {
+    throw new Error("bench/report.json evaluates the 80% target. Update site/build.js to show the result.");
+  }
   if (!Array.isArray(value.failures) || !Array.isArray(value.dropped)) fail("failures or dropped missing");
   if (!Array.isArray(value.cells) || value.cells.length === 0) fail("no results");
   const cells = value.cells.map((cell) => {
@@ -124,8 +129,9 @@ function describe(report, arm, task) {
 }
 
 const missing = {
-  "agent-browser": "Not in the report yet",
+  "agent-browser": "Not measured yet",
   nibble: "Coming soon: not run yet",
+  "nibble-replay": "Coming soon: not run yet",
 };
 
 function summary(report) {
@@ -150,7 +156,9 @@ function summary(report) {
       report.dropped === 0
         ? "No run was dropped."
         : `${num(report.dropped)} runs were dropped and are listed in the report.`,
-    target: `The report says: ${report.target}`,
+    target: report.cells.some((c) => c.arm.startsWith("nibble"))
+      ? `The report says: ${report.target}`
+      : "The 80% target has not been evaluated, because Nibble has no results yet.",
   };
 }
 

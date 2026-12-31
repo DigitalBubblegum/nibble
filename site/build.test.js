@@ -40,7 +40,8 @@ test("every figure on the page comes from the report: changing the report change
 
 test("every figure on the page comes from the report: no figure is typed by hand", async () => {
   // Outside the generated blocks there may be no token counts, prices, percentages or run counts.
-  const figure = /\$\d|\d[\d,.]*\s*(?:k\s*)?tokens|\d+(?:\.\d+)?\s?%|\d+ (?:of \d+ )?(?:runs|correct)/i;
+  const figure =
+    /\$\d|\d[\d,.]*\s*(?:k\s*)?tokens|\d+(?:\.\d+)?\s?%|\d+ (?:of \d+ )?(?:runs|correct)|\d+(?:\.\d+)? ?(?:s|ms|seconds)\b|\d+(?:\.\d+)?x\b/i;
   for (const target of TARGETS) {
     // The waitlist's price options are survey answers, not results.
     const text = (await read(target)).replace(BLOCK, "").replace(/<form[\s\S]*?<\/form>/g, "");
@@ -81,7 +82,7 @@ test("the results show every arm, and say plainly which are not measured", async
     for (const td of column) {
       assert.ok(td, `${arm.name} column is missing a cell`);
       if (measured.has(arm.id)) assert.match(td.textContent, /tokens|none correct/);
-      else assert.match(td.textContent, /not run yet|not in the report yet/i);
+      else assert.match(td.textContent, /not run yet|not measured yet/i);
     }
   }
 });
@@ -138,14 +139,14 @@ test("the pages have no automated accessibility errors that a static check can f
     }
     for (const table of html.querySelectorAll("table")) assert.ok(table.querySelector("caption"));
     // A scrolling region must be reachable by keyboard and named.
-    for (const region of html.querySelectorAll(".table")) {
+    for (const region of html.querySelectorAll(".table, .install pre, .repeat pre")) {
       assert.equal(region.getAttribute("tabindex"), "0");
-      assert.ok(region.getAttribute("aria-labelledby"));
+      assert.ok(region.getAttribute("aria-labelledby") || region.getAttribute("aria-label"));
     }
   }
 });
 
-test("the page has no trackers and loads nothing from other sites", async () => {
+test("the page has no trackers: it loads nothing from other sites, and only asks GitHub for build status", async () => {
   for (const file of await htmlFiles()) {
     const html = await dom(`site/${file}`);
     for (const el of html.querySelectorAll("script[src], link[href], img[src], source[srcset]")) {
