@@ -208,6 +208,21 @@ function sessionOf(text: string): string {
   return match[1];
 }
 
+function liveKeys(io: CliIo): PassThrough & { isTTY?: boolean; rawModes: boolean[] } {
+  const keys = new PassThrough() as PassThrough & {
+    isTTY?: boolean;
+    setRawMode?: (mode: boolean) => void;
+    rawModes: boolean[];
+  };
+  keys.isTTY = true;
+  keys.rawModes = [];
+  keys.setRawMode = (mode) => {
+    keys.rawModes.push(mode);
+  };
+  io.stdin = keys;
+  return keys;
+}
+
 test("--help documents every command", async () => {
   const fake = new FakeClient();
   const { code, stdout, stderr } = await run(["--help"], fake);
@@ -543,17 +558,24 @@ test("watch with two waiting sessions, press n, then approve, and the second ses
   ];
   fake.lookText = '# Apply\nhttp://fixture.test/job-form · browser\ne1 text "First name" = Ada';
   fake.result = { session: "s000002", status: "ready", text: "Approved." };
-  const watching = run(["watch"], fake, { tty: true, keys: "na" });
-  const finished = await Promise.race([
-    watching,
-    delay(2_000).then(() => {
-      throw new Error("watch did not finish");
-    }),
-  ]);
-  assert.match(finished.stdout, /1\/2/);
-  assert.match(finished.stdout, /2\/2/);
-  assert.match(finished.stdout, /s000001/);
-  assert.match(finished.stdout, /s000002/);
+  const io = ioFor(fake, { tty: true });
+  const keys = liveKeys(io);
+  const watching = Cli.run(["watch"], io);
+  try {
+    await delay(100);
+    keys.write("n");
+    await delay(100);
+    keys.write("a");
+    await delay(100);
+  } finally {
+    keys.write("q");
+  }
+  assert.equal(await watching, 0);
+  const stdout = io.out.text();
+  assert.match(stdout, /1\/2/);
+  assert.match(stdout, /2\/2/);
+  assert.match(stdout, /s000001/);
+  assert.match(stdout, /s000002/);
   const decided = fake.calls.filter((call) => call.op === "decide");
   assert.equal(decided.length, 1);
   assert.deepEqual(decided[0]?.input, { session: "s000002", approve: true });
@@ -608,21 +630,6 @@ test("watch: act on the session that was shown", async () => {
     false,
   );
 });
-
-function liveKeys(io: CliIo): PassThrough & { isTTY?: boolean; rawModes: boolean[] } {
-  const keys = new PassThrough() as PassThrough & {
-    isTTY?: boolean;
-    setRawMode?: (mode: boolean) => void;
-    rawModes: boolean[];
-  };
-  keys.isTTY = true;
-  keys.rawModes = [];
-  keys.setRawMode = (mode) => {
-    keys.rawModes.push(mode);
-  };
-  io.stdin = keys;
-  return keys;
-}
 
 test("watch prints the list again only when it changes", { timeout: 10_000 }, async () => {
   const fake = new FakeClient();
@@ -710,6 +717,130 @@ test(
     });
   },
 );
+
+test(
+  "watch shows the form again before a second approval of the same held action",
+  {
+    timeout: 10_000,
+  },
+  async () => {
+    const fake = new FakeClient();
+    fake.pendingList = [
+      { session: "s000001", status: "needs-approval", summary: "click Submit application" },
+    ];
+    fake.result = {
+      session: "s000001",
+      status: "needs-approval",
+      text: "The page changed after the request, so nothing ran. Approve again",
+    };
+    fake.owner.decide = (input) => {
+      fake.calls.push({ op: "decide", input });
+      return Promise.resolve(fake.result);
+    };
+    const io = ioFor(fake, { tty: true });
+    const keys = liveKeys(io);
+    const watching = Cli.run(["watch"], io);
+    try {
+      await delay(150);
+      keys.write("a");
+      await delay(150);
+      keys.write("a");
+      await delay(150);
+    } finally {
+      keys.write("q");
+    }
+    assert.equal(await watching, 3);
+    const ops = fake.calls.map((call) => call.op).filter((op) => op === "look" || op === "decide");
+    assert.deepEqual(ops.slice(0, 4), ["look", "decide", "look", "decide"]);
+  },
+);
+
+test(
+  "watch shows the form again when a session comes back with the same summary",
+  {
+    timeout: 10_000,
+  },
+  async () => {
+    const fake = new FakeClient();
+    const held = {
+      session: "s000001",
+      status: "needs-approval" as const,
+      summary: "click Next on fixture.test",
+    };
+    fake.pendingList = [held];
+    const io = ioFor(fake, { tty: true });
+    const keys = liveKeys(io);
+    const watching = Cli.run(["watch"], io);
+    try {
+      await delay(100);
+      fake.pendingList = [];
+      await delay(700);
+      fake.pendingList = [held];
+      await delay(700);
+    } finally {
+      keys.write("q");
+    }
+    assert.equal(await watching, 0);
+    assert.equal(fake.calls.filter((call) => call.op === "look").length, 2);
+    assert.equal(
+      fake.calls.some((call) => call.op === "decide"),
+      false,
+    );
+  },
+);
+
+test(
+  "watch drops keys typed ahead, so aa approves only the session whose form was shown",
+  {
+    timeout: 10_000,
+  },
+  async () => {
+    const fake = new FakeClient();
+    fake.pendingList = [
+      { session: "s000001", status: "needs-approval", summary: "click Submit application" },
+      { session: "s000002", status: "needs-approval", summary: "click Send" },
+    ];
+    fake.result = { session: "s000001", status: "ready", text: "Approved." };
+    const io = ioFor(fake, { tty: true });
+    const keys = liveKeys(io);
+    const watching = Cli.run(["watch"], io);
+    try {
+      await delay(150);
+      keys.write("aa");
+      await delay(300);
+    } finally {
+      keys.write("q");
+    }
+    assert.equal(await watching, 0);
+    const decided = fake.calls.filter((call) => call.op === "decide").map((call) => call.input);
+    assert.deepEqual(decided, [{ session: "s000001", approve: true }]);
+  },
+);
+
+test("watch quits on q even while the daemon is not answering", { timeout: 10_000 }, async () => {
+  const fake = new FakeClient();
+  fake.pendingList = [{ session: "s000001", status: "blocked", summary: "a CAPTCHA on fixture.test" }];
+  let calls = 0;
+  fake.owner.pending = () => {
+    calls += 1;
+    if (calls > 1) return new Promise(() => undefined);
+    return Promise.resolve(fake.pendingList);
+  };
+  const io = ioFor(fake, { tty: true });
+  const keys = liveKeys(io);
+  const watching = Cli.run(["watch"], io);
+  await delay(700);
+  keys.write("q");
+  const code = await Promise.race([
+    watching,
+    delay(1_000).then(() => {
+      throw new Error("watch did not quit");
+    }),
+  ]);
+  assert.equal(code, 0);
+  assert.deepEqual(keys.rawModes, [true, false]);
+  assert.equal(fake.closed, 1);
+});
 
 test("a terminated escape string cannot hide the lines between its start and end", () => {
   const osc = Text.plain(

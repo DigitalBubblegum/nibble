@@ -395,10 +395,15 @@ export class Cli {
     let waiting: Waiting[] = [];
     let code = 0;
     let shownKey = "";
+    // The form shown last, and when; `a` approves only that form, with a key pressed after it appeared.
     let detailsKey = "";
+    let detailsAt = 0;
+    // Keys that arrived before the last action finished are dropped, so typed-ahead keys never act.
+    let actedAt = 0;
     const keyOf = (item: Waiting): string => JSON.stringify([item.session, item.status, item.summary]);
     const choose = (list: Waiting[]): void => {
       waiting = list;
+      if (!list.some((item) => keyOf(item) === detailsKey)) detailsKey = "";
       if (list.length === 0) {
         current = undefined;
         selected = 0;
@@ -409,8 +414,15 @@ export class Cli {
       current = list[selected];
     };
     const details = async (item: Waiting): Promise<void> => {
-      await Cli.showApproval(io, client, item.session);
+      try {
+        await Cli.showApproval(io, client, item.session);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "it did not answer";
+        io.stdout.write(Text.plain(`Could not read the form for ${item.session}: ${message}\n`));
+        return;
+      }
       detailsKey = keyOf(item);
+      detailsAt = performance.now();
     };
     /** Prints the list only when it or the selection changed, unless forced. */
     const show = async (force = false): Promise<void> => {
@@ -437,6 +449,12 @@ export class Cli {
       // Show the form as soon as a session waiting for approval is selected, so `a` stays one key.
       if (current?.status === "needs-approval" && keyOf(current) !== detailsKey) await details(current);
     };
+    /** After an action the form must be shown again before the next approval. */
+    const acted = async (): Promise<void> => {
+      detailsKey = "";
+      await show(true);
+      actedAt = performance.now();
+    };
     // Polls and key presses run one at a time, so the screen and the selection stay consistent.
     let lock: Promise<unknown> = Promise.resolve();
     const serial = <T>(work: () => Promise<T>): Promise<T> => {
@@ -445,63 +463,74 @@ export class Cli {
       return next;
     };
     let failure: Error | undefined;
+    // An object, so the checks below see changes made by the key and poll callbacks.
+    const state = { done: false, ended: false };
+    const isDone = (): boolean => state.done;
     let stop: () => void = () => undefined;
     const stopped = new Promise<"stop">((resolve) => {
       stop = () => {
+        state.done = true;
         resolve("stop");
       };
     });
-    const handle = async (key: string): Promise<boolean> => {
-      if (key === "q" || key === "\u0003") return true;
+    const handle = async (key: string, at: number): Promise<void> => {
+      if (at < actedAt) return;
       if (key === "n" && waiting.length > 0) {
         selected = (selected + 1) % waiting.length;
         current = waiting[selected];
         await show(true);
-        return false;
+        return;
       }
-      if (current === undefined) return false;
+      if (current === undefined) return;
       const item = current;
       const session = item.session;
-      if (key === "a" && item.status === "needs-approval") {
-        if (keyOf(item) !== detailsKey) {
-          await details(item);
-          io.stdout.write("Press a again to approve.\n");
-          return false;
-        }
-        if (!(await Cli.stillWaiting(client, session, item.status, item.summary))) {
-          io.stdout.write("That session is no longer waiting.\n");
-          await show(true);
-          return false;
-        }
-        const result = await client.owner.decide({ session, approve: true });
-        code = Cli.printResult(io, json, result);
-        await show(true);
-      } else if (key === "d" && item.status === "needs-approval") {
-        if (!(await Cli.stillWaiting(client, session, item.status, item.summary))) {
-          io.stdout.write("That session is no longer waiting.\n");
-          await show(true);
-          return false;
-        }
-        const result = await client.owner.decide({ session, approve: false });
-        code = Cli.printResult(io, json, result);
-        await show(true);
-      } else if (key === "t" && item.status === "blocked") {
-        if (!(await Cli.stillWaiting(client, session, item.status, item.summary))) {
-          io.stdout.write("That session is no longer waiting.\n");
-          await show(true);
-          return false;
-        }
+      const wanted =
+        (key === "a" && item.status === "needs-approval") ||
+        (key === "d" && item.status === "needs-approval") ||
+        (key === "t" && item.status === "blocked");
+      if (!wanted) return;
+      if (key === "a" && (keyOf(item) !== detailsKey || at < detailsAt)) {
+        if (keyOf(item) !== detailsKey) await details(item);
+        io.stdout.write("Press a again to approve.\n");
+        return;
+      }
+      if (!(await Cli.stillWaiting(client, session, item.status, item.summary))) {
+        io.stdout.write("That session is no longer waiting.\n");
+        await acted();
+        return;
+      }
+      if (key === "t") {
         await client.owner.takeOver({ session });
         io.stdout.write(Text.plain(`Took over ${session}.\n`));
-        await show(true);
+      } else {
+        const result = await client.owner.decide({ session, approve: key === "a" });
+        code = Cli.printResult(io, json, result);
       }
-      return false;
+      await acted();
     };
+    // Keys are stamped when they arrive. q and Ctrl+C stop at once, even while a call is waiting.
+    const chunks: { text: string; at: number }[] = [];
+    let wake: (() => void) | undefined;
+    const onData = (chunk: string | Buffer): void => {
+      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      if (text.includes("q") || text.includes("\u0003")) {
+        stop();
+        return;
+      }
+      chunks.push({ text, at: performance.now() });
+      wake?.();
+    };
+    // When input ends, the keys already typed still run, then watch stops.
+    const onEnd = (): void => {
+      state.ended = true;
+      wake?.();
+    };
+    let timer: NodeJS.Timeout | undefined;
+    let polling = false;
     try {
       await show(true);
-      let polling = false;
-      const timer = setInterval(() => {
-        if (polling) return;
+      timer = setInterval(() => {
+        if (state.done || polling) return;
         polling = true;
         serial(() => show())
           .catch((error: unknown) => {
@@ -513,24 +542,34 @@ export class Cli {
             polling = false;
           });
       }, 500);
-      const keys = io.stdin[Symbol.asyncIterator]();
-      try {
-        reading: for (;;) {
-          const next = await Promise.race([keys.next(), stopped]);
-          if (next === "stop" || next.done === true) break;
-          const chunk: string | Buffer = next.value;
-          const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-          for (const key of text) {
-            if (await serial(() => handle(key))) break reading;
-          }
+      io.stdin.on("data", onData);
+      io.stdin.on("end", onEnd);
+      io.stdin.resume();
+      while (!isDone()) {
+        const next = chunks.shift();
+        if (next === undefined) {
+          if (state.ended) break;
+          await Promise.race([
+            new Promise<void>((resolve) => {
+              wake = resolve;
+            }),
+            stopped,
+          ]);
+          wake = undefined;
+          continue;
         }
-      } finally {
-        clearInterval(timer);
-        void keys.return?.().catch(() => undefined);
+        for (const key of next.text) {
+          if (isDone()) break;
+          await Promise.race([serial(() => handle(key, next.at)), stopped]);
+        }
       }
       if (failure !== undefined) throw failure;
       return code;
     } finally {
+      if (timer !== undefined) clearInterval(timer);
+      io.stdin.removeListener("data", onData);
+      io.stdin.removeListener("end", onEnd);
+      io.stdin.pause();
       io.stdin.setRawMode?.(false);
       await client.close();
     }
