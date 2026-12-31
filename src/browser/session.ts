@@ -22,6 +22,8 @@ const QUIET_MS = 200;
 const SETTLE_MS = 5_000;
 const POLL_MS = 50;
 const EVALUATE_MS = 500;
+/** Snapshot roles of boxes that take typed text, the only ones that can hide their characters. */
+const TEXT_ROLES = new Set(["text", "textbox", "searchbox", "combobox", "listbox", "spinbutton"]);
 const ACTION_MS = 5_000;
 const GOTO_MS = 30_000;
 const DIALOG_LIMIT = 300;
@@ -777,16 +779,24 @@ export class Session implements BrowserSession {
     handles: Map<Ref, ElementHandle>,
     secrets: readonly string[],
   ): Promise<PageState> {
+    // A check that times out counts as hidden, so the always-deny rule fails closed.
     const hidden = await Promise.all(
-      state.elements.map(async (element) => {
+      state.elements.map(async (element): Promise<{ hides: boolean; filled: boolean }> => {
         const handle = handles.get(element.ref);
-        if (handle === undefined || element.inputType === "password") return false;
-        const found: unknown = await withTimeout(
+        if (handle === undefined || element.inputType === "password" || !TEXT_ROLES.has(element.key.role))
+          return { hides: false, filled: false };
+        const found = await withTimeout<boolean | "timeout">(
           handle.evaluate(dom.hidesText).catch(() => false),
           EVALUATE_MS,
-          false,
+          "timeout",
         );
-        return found === true;
+        if (found !== true && found !== "timeout") return { hides: false, filled: false };
+        const text = await withTimeout<unknown>(
+          handle.evaluate(dom.fieldValue).catch(() => ""),
+          EVALUATE_MS,
+          "unknown",
+        );
+        return { hides: true, filled: typeof text !== "string" || text.length > 0 };
       }),
     );
     const elements = state.elements.map((element, index): PageElement => {
@@ -802,9 +812,10 @@ export class Session implements BrowserSession {
       if (element.value !== undefined) masked.value = mask(element.value, secrets);
       if (element.options) masked.options = element.options.map((option) => mask(option, secrets));
       if (element.accept) masked.accept = element.accept.map((item) => mask(item, secrets));
-      if (hidden[index] === true) {
+      const found = hidden[index];
+      if (found?.hides === true) {
         masked.inputType = "password";
-        if (element.value) masked.value = "••••";
+        if (found.filled || element.value) masked.value = "••••";
         else delete masked.value;
       }
       return masked;

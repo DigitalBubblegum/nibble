@@ -283,13 +283,17 @@ test("text boxes that hide their characters are marked as password fields and ma
       const note = document.createElement("textarea");
       note.className = "hush";
       note.setAttribute("aria-label", "Recovery words");
-      note.value = "maple orbit lantern";
+      note.value = "maple\n  orbit\tlantern";
       const box = document.createElement("div");
       box.contentEditable = "true";
       box.setAttribute("role", "textbox");
       box.className = "hush";
       box.setAttribute("aria-label", "Typed code");
-      box.textContent = "kx77ab";
+      const first = document.createElement("p");
+      first.textContent = "kx77ab";
+      const second = document.createElement("p");
+      second.textContent = "wv31cd";
+      box.append(first, second);
       const picker = document.createElement("input");
       picker.className = "hush";
       picker.setAttribute("role", "combobox");
@@ -299,14 +303,20 @@ test("text boxes that hide their characters are marked as password fields and ma
       plain.setAttribute("aria-label", "Nickname");
       plain.value = "Ada";
       const echo = document.createElement("p");
-      echo.textContent = "Echo zq4821 maple orbit lantern kx77ab";
+      echo.textContent = "Echo zq4821 maple orbit lantern kx77ab wv31cd";
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = "Echo the PIN";
       button.addEventListener("click", () => {
         alert(`Your PIN is ${pin.value}`);
       });
-      document.querySelector("form")?.prepend(pin, blank, note, box, picker, plain, echo, button);
+      const words = document.createElement("button");
+      words.type = "button";
+      words.textContent = "Echo the words";
+      words.addEventListener("click", () => {
+        alert(`Your words are ${note.value}`);
+      });
+      document.querySelector("form")?.prepend(pin, blank, note, box, picker, plain, echo, button, words);
     });
 
     let state = await session.refresh();
@@ -322,7 +332,7 @@ test("text boxes that hide their characters are marked as password fields and ma
     assert.notEqual(find(state, "Nickname").inputType, "password");
     assert.equal(find(state, "Nickname").value, "Ada");
     const shown = JSON.stringify(state);
-    for (const secret of ["zq4821", "maple orbit lantern", "kx77ab"])
+    for (const secret of ["zq4821", "maple", "orbit", "lantern", "kx77ab", "wv31cd"])
       assert.ok(!shown.includes(secret), secret);
 
     const picker = ref(state, "Hidden picker");
@@ -331,6 +341,8 @@ test("text boxes that hide their characters are marked as password fields and ma
 
     state = await session.perform({ kind: "click", ref: ref(state, "Echo the PIN", "button") });
     assert.ok(state.messages.includes("Dialog: Your PIN is ••••"), state.messages.join(" | "));
+    state = await session.perform({ kind: "click", ref: ref(state, "Echo the words", "button") });
+    assert.ok(state.messages.includes("Dialog: Your words are ••••"), state.messages.join(" | "));
   });
 });
 

@@ -161,7 +161,10 @@ export function hidesText(el: Element): boolean {
 
 /**
  * Values of password fields, and of text boxes that hide their characters,
- * including inside open shadow roots.
+ * including inside open shadow roots. Each hidden value is also given as the page shows it
+ * elsewhere: with whitespace collapsed, and line by line.
+ * Like every function here it runs inside the page, so it repeats the check in `hidesText`
+ * rather than calling it.
  */
 export function passwordValues(): string[] {
   const textTypes = ["", "text", "search", "tel", "url", "email", "number"];
@@ -172,21 +175,24 @@ export function passwordValues(): string[] {
     );
   };
   const values: string[] = [];
+  const add = (text: string): void => {
+    const forms = [text, text.trim(), text.replace(/\s+/g, " ").trim()];
+    for (const line of text.split(/\n/)) forms.push(line.replace(/\s+/g, " ").trim());
+    for (const form of forms) if (form.length > 0 && !values.includes(form)) values.push(form);
+  };
   const visit = (root: Document | ShadowRoot): void => {
     for (const input of root.querySelectorAll('input[type="password"]')) {
       if (input instanceof HTMLInputElement && input.value.length > 0) values.push(input.value);
     }
     for (const box of root.querySelectorAll("input, textarea, [contenteditable]")) {
       if (!hides(box)) continue;
-      if (box instanceof HTMLInputElement && textTypes.includes(box.type) && box.value.length > 0) {
-        values.push(box.value);
-      } else if (box instanceof HTMLTextAreaElement && box.value.length > 0) {
-        values.push(box.value);
+      if (box instanceof HTMLInputElement && textTypes.includes(box.type)) {
+        add(box.value);
+      } else if (box instanceof HTMLTextAreaElement) {
+        add(box.value);
       } else if (box instanceof HTMLElement && box.isContentEditable) {
-        const raw = box.textContent.trim();
-        const text = raw.replace(/\s+/g, " ");
-        if (raw.length > 0) values.push(raw);
-        if (text !== raw) values.push(text);
+        add(box.textContent);
+        add(box.innerText);
       }
     }
     for (const host of root.querySelectorAll("*")) {
