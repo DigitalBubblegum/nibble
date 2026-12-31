@@ -934,7 +934,7 @@ test("the loader refuses a click that carries a parameter on a button or link", 
       (error: unknown) => {
         assert.ok(error instanceof Error);
         assert.match(error.message, /malformed|invalid|parameter|click/i);
-        assert.match(error.message, new RegExp(role, "i"));
+        assert.match(error.message, role === "button" ? /button/i : /link/i);
         return true;
       },
     );
