@@ -311,13 +311,33 @@ after(async () => {
   await rm(runtime, { recursive: true, force: true });
 });
 
+/** Playwright's cache for this platform, using the real HOME rather than a test temp dir. */
+function playwrightBrowsersPath(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const set = env["PLAYWRIGHT_BROWSERS_PATH"];
+  if (set !== undefined && set !== "") return set;
+  const homeDir = env["HOME"] ?? "";
+  if (platform === "darwin") return join(homeDir, "Library", "Caches", "ms-playwright");
+  if (platform === "win32") {
+    const local = env["LOCALAPPDATA"];
+    return join(
+      local !== undefined && local !== "" ? local : join(homeDir, "AppData", "Local"),
+      "ms-playwright",
+    );
+  }
+  const xdg = env["XDG_CACHE_HOME"];
+  if (xdg !== undefined && xdg !== "") return join(xdg, "ms-playwright");
+  return join(homeDir, ".cache", "ms-playwright");
+}
+
 function liveEnv(): NodeJS.ProcessEnv {
   return {
     ...process.env,
     HOME: home,
     NIBBLE_RUNTIME_DIR: runtime,
-    PLAYWRIGHT_BROWSERS_PATH:
-      process.env["PLAYWRIGHT_BROWSERS_PATH"] ?? join(process.env["HOME"] ?? "", ".cache", "ms-playwright"),
+    PLAYWRIGHT_BROWSERS_PATH: playwrightBrowsersPath(),
   };
 }
 
@@ -616,8 +636,7 @@ test("a failed action and a denied action return tool errors", { timeout: 60_000
     ...process.env,
     HOME: dryHome,
     NIBBLE_RUNTIME_DIR: dryRun,
-    PLAYWRIGHT_BROWSERS_PATH:
-      process.env["PLAYWRIGHT_BROWSERS_PATH"] ?? join(process.env["HOME"] ?? "", ".cache", "ms-playwright"),
+    PLAYWRIGHT_BROWSERS_PATH: playwrightBrowsersPath(),
   });
   try {
     const opened = await dry.client.callTool({
@@ -871,4 +890,36 @@ test("page text that says the page could not be read is not a tool error", () =>
   const text = textOf(acted);
   assert.equal(isError(acted), false, text);
   assert.doesNotMatch(text, /Check the inputs and try again/);
+});
+
+test("MCP tests keep the Playwright browser cache when HOME is a temporary directory", () => {
+  assert.equal(
+    playwrightBrowsersPath({ HOME: "/Users/runner" }, "darwin"),
+    "/Users/runner/Library/Caches/ms-playwright",
+  );
+  assert.equal(
+    playwrightBrowsersPath({ HOME: "/home/runner" }, "linux"),
+    "/home/runner/.cache/ms-playwright",
+  );
+  assert.equal(
+    playwrightBrowsersPath({ HOME: "/home/runner", XDG_CACHE_HOME: "/var/cache" }, "linux"),
+    "/var/cache/ms-playwright",
+  );
+  assert.equal(
+    playwrightBrowsersPath({ HOME: "/Users/runner", PLAYWRIGHT_BROWSERS_PATH: "/opt/playwright" }, "darwin"),
+    "/opt/playwright",
+  );
+
+  const env = liveEnv();
+  assert.equal(env["HOME"], home);
+  assert.equal(env["NIBBLE_RUNTIME_DIR"], runtime);
+  assert.equal(env["PATH"], process.env["PATH"]);
+  assert.equal(env["TMPDIR"], process.env["TMPDIR"]);
+  assert.equal(env["PLAYWRIGHT_BROWSERS_PATH"], playwrightBrowsersPath());
+  const browsers = env["PLAYWRIGHT_BROWSERS_PATH"] ?? "";
+  assert.notEqual(browsers, "");
+  assert.equal(browsers.startsWith(home), false);
+  if (process.platform === "darwin" && process.env["PLAYWRIGHT_BROWSERS_PATH"] === undefined) {
+    assert.match(browsers, /Library\/Caches\/ms-playwright$/);
+  }
 });
