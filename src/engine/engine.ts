@@ -255,8 +255,8 @@ export class Engine implements AgentApi, OwnerApi {
       } finally {
         await this.#log(session, { event: "finish", ok: input.success });
         await this.#close(session);
+        session.status = "finished";
       }
-      session.status = "finished";
       return this.#result(session, text);
     });
   }
@@ -541,6 +541,7 @@ export class Engine implements AgentApi, OwnerApi {
     } catch (error) {
       await this.#log(session, { event: "open", ok: false, detail: "open failed" });
       await this.#close(session);
+      session.status = "failed";
       throw this.#failure(session, error, "Could not open the page. Check the URL and try again.");
     }
     const browser = this.#browser(session);
@@ -919,6 +920,7 @@ export class Engine implements AgentApi, OwnerApi {
       try {
         return await operation();
       } catch (error) {
+        // Read status now: close, finish or approval may have changed it during the call.
         throw ResultHeader.wrap(session.id, session.status, error);
       }
     });
