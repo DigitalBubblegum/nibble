@@ -206,11 +206,13 @@ export class Recorder {
         const target = this.requireTarget(step);
         if (target.role === "radio") {
           const id = this.choices.radioGroupId(target);
-          const previous = last.get(id);
-          if (previous !== undefined) dropped.add(previous);
-          last.clear();
-          last.set(id, index);
-          return;
+          if (id !== undefined) {
+            const previous = last.get(id);
+            if (previous !== undefined) dropped.add(previous);
+            last.clear();
+            last.set(id, index);
+            return;
+          }
         }
       }
       last.clear();

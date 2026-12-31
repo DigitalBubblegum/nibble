@@ -22,9 +22,15 @@ export class RecipeChoices {
     return group === "" ? target.role : group;
   }
 
-  /** Same radio group, ignoring the chosen label. */
-  radioGroupId(target: ElementKey): string {
-    return JSON.stringify(["radio", target.group ?? "", target.frames]);
+  /**
+   * Identity of one named radio group in one frame. A radio with no group is
+   * never merged with another click. `nth` separates two named groups that
+   * share an outer fieldset legend.
+   */
+  radioGroupId(target: ElementKey): string | undefined {
+    const group = target.group?.trim() ?? "";
+    if (group === "") return undefined;
+    return JSON.stringify(["radio", group, target.nth, target.frames]);
   }
 
   addParam(target: ElementKey, params: Record<string, string>, taken: Set<string>): string {

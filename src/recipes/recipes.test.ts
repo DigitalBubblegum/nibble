@@ -982,3 +982,84 @@ test("two checkbox clicks stay as two recorded steps", async () => {
     true,
   );
 });
+
+test("two ungrouped radio questions both survive and both replay", async () => {
+  const { recipes } = await tempRecipes();
+  const relocate = key("radio", "Relocate");
+  const sponsor = key("radio", "Sponsor");
+  const saved = await recipes.save("ungrouped-radios", START, [
+    { action: { kind: "click", ref: "e1" }, target: relocate },
+    { action: { kind: "click", ref: "e2" }, target: sponsor },
+  ]);
+  assert.equal(saved.steps.length, 2);
+  const names = Object.keys(saved.params);
+  assert.equal(names.length, 2);
+  const first = names[0];
+  const second = names[1];
+  assert.ok(first !== undefined && second !== undefined);
+
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    saved,
+    { [first]: "Relocate", [second]: "Sponsor" },
+    () => page(START, [element("r1", relocate), element("r2", sponsor)]),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(sent, [
+    { kind: "click", ref: "r1" },
+    { kind: "click", ref: "r2" },
+  ]);
+});
+
+test("two named radio groups inside one fieldset both survive", async () => {
+  const { recipes } = await tempRecipes();
+  const relocate = key("radio", "Personal details", 0, "Personal details");
+  const sponsor = key("radio", "Personal details", 1, "Personal details");
+  const saved = await recipes.save("fieldset-radios", START, [
+    { action: { kind: "click", ref: "e1" }, target: relocate },
+    { action: { kind: "click", ref: "e2" }, target: sponsor },
+  ]);
+  assert.equal(saved.steps.length, 2);
+  assert.equal(Object.keys(saved.params).length, 2);
+  assert.equal(saved.steps[0]?.kind, "click");
+  assert.equal(saved.steps[1]?.kind, "click");
+});
+
+test("replay clicks both answers when Submit follows two radio questions", async () => {
+  const { recipes } = await tempRecipes();
+  const relocate = key("radio", "Personal details", 0, "Personal details");
+  const sponsor = key("radio", "Personal details", 1, "Personal details");
+  const submit = key("button", "Submit");
+  const saved = await recipes.save("two-questions", START, [
+    { action: { kind: "click", ref: "e1" }, target: relocate },
+    { action: { kind: "click", ref: "e2" }, target: sponsor },
+    { action: { kind: "click", ref: "e3" }, target: submit },
+  ]);
+  assert.equal(saved.steps.length, 3);
+  const names = Object.keys(saved.params);
+  assert.equal(names.length, 2);
+  const first = names[0];
+  const second = names[1];
+  assert.ok(first !== undefined && second !== undefined);
+
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    saved,
+    { [first]: "Personal details", [second]: "Personal details" },
+    () => page(START, [element("r1", relocate), element("r2", sponsor), element("r3", submit)]),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(sent, [
+    { kind: "click", ref: "r1" },
+    { kind: "click", ref: "r2" },
+    { kind: "click", ref: "r3" },
+  ]);
+});
