@@ -7,22 +7,77 @@
 
 # Nibble
 
-Lets AI agents browse the web with compact text snapshots, approval rules and replayable recipes, instead of screenshots.
+Nibble runs a browser for your AI agent, hands it each page as a short text description instead of a screenshot, and carries out the clicks and typing the agent asks for. Successful runs can be saved as recipes and replayed.
 
-**Status: early development. Nothing is usable yet.**
+**Status: early and unreleased.** You can build it from source and connect it to an AI app over MCP. Nibble's own token savings have not been measured yet. Site: https://digitalbubblegum.github.io/nibble/
+
+## Results so far
+
+The [benchmark](bench/README.md) runs Claude Code against local practice pages and grades every submitted field. Context tokens are how much the agent's context grew from its first turn to its last; fixed overhead is in the [full report](bench/report.md).
+
+<!-- build:results -->
+Context tokens per task, median of correct runs (lower is better):
+
+| Task | Screenshots | Playwright MCP | agent-browser | Nibble |
+|---|---|---|---|---|
+| Find a fact in an article | 1,811 tokens (5 of 5 correct; $0.11 for all 5 runs) | 1,217 tokens (5 of 5 correct; $0.06 for all 5 runs) | Not in the report yet | Coming soon: not run yet |
+| Find a fact in a single-page app | 1,753 tokens (5 of 5 correct; $0.06 for all 5 runs) | 506 tokens (5 of 5 correct; $0.04 for all 5 runs) | Not in the report yet | Coming soon: not run yet |
+| Fill in a job form | 26,623 tokens (5 of 5 correct; $1.09 for all 5 runs) | 8,387 tokens (5 of 5 correct; $0.32 for all 5 runs) | Not in the report yet | Coming soon: not run yet |
+| Fill in a form inside a frame | 10,970 tokens (5 of 5 correct; $0.38 for all 5 runs) | 1,702 tokens (5 of 5 correct; $0.09 for all 5 runs) | Not in the report yet | Coming soon: not run yet |
+| Fill in a three-step form | 14,775 tokens (5 of 5 correct; $0.50 for all 5 runs) | 2,583 tokens (5 of 5 correct; $0.12 for all 5 runs) | Not in the report yet | Coming soon: not run yet |
+| Fill in ten job forms in one conversation | 100,807 tokens (2 of 5 correct; $4.74 for all 5 runs) | 6,847 tokens (5 of 5 correct; $0.36 for all 5 runs) | Not in the report yet | Coming soon: not run yet |
+
+- Model and tools: claude-sonnet-5-6 on 2026-12-30, with @playwright/mcp 0.0.88, claude-code 2.1.358.
+- 60 runs in all, costing $7.87. Runs that failed or got an answer wrong: Screenshots, fill in ten job forms in one conversation: runs 1, 4 and 5. No run was dropped.
+- The report says: The 80% target was not evaluated: Nibble or screenshot results are missing.
+<!-- /build:results -->
+
+The screenshots arm presses one key per call, so typing costs it more than a computer-use tool that types whole words. agent-browser's results are not in the committed report yet. Nibble's column fills in after its first measured run.
+
+## Try it
+
+Needs Node 24 or later, Git, and macOS or Linux. Nibble is not on npm yet.
+
+```bash
+git clone https://github.com/DigitalBubblegum/nibble.git
+cd nibble
+npm ci
+npx playwright install chromium
+npm run build
+claude mcp add --scope user nibble -- node "$PWD/dist/cli/index.js" mcp
+```
+
+Other apps that run local MCP servers take the command `node` with the arguments `/absolute/path/to/nibble/dist/cli/index.js mcp`.
+
+## Approvals and rules
+
+The owner sets how much an agent may do in `~/.config/nibble/security.json`:
+
+- `everything` asks before every step.
+- `final` (the default) works freely, then asks before it submits.
+- `yolo` submits without asking.
+
+Filling in password fields is always refused. The file also takes allowed and denied domains, upload folders and a dry-run switch. Approving, taking over at a CAPTCHA and saving logins are owner commands in the command line, which is still in review, so for now a form at the default level stops before it submits.
+
+## Security limits
+
+- Page text is untrusted. Nibble drops hidden text and labels page content as untrusted. This reduces prompt injection; it does not prevent it. The approval rules are the real control.
+- Agents get no approve tool, and owner commands require an interactive terminal. An agent with unrestricted shell access running as the same user could still defeat this.
+- Saved logins, typed values and upload contents never appear in results, logs or recipes. The one exception is current field values in a snapshot, with password values always masked.
+- Not in v1: Windows, CAPTCHA solving, bot-detection evasion, attaching to an existing browser.
+
+## Develop
 
 - [Overview](OVERVIEW.md): goals, architecture, security position and build order
 - [Module contracts](src/contracts.ts)
 - [Rules for contributors and agents](AGENTS.md)
-
-## Develop
-
-Requires Node 24.
 
 ```bash
 npm ci
 npx playwright install chromium
 npm run check
 ```
+
+The site's figures come from `bench/report.json`: run `node site/build.js` after the report changes, and `node --test site/*.test.js` to check the site.
 
 Licensed under [Apache-2.0](LICENSE).
