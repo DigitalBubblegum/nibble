@@ -497,7 +497,9 @@ exit ${String(notFound)}
   await withEnv({ path: `${bin}${path.delimiter}${previousPath}`, clearKey: true }, async () => {
     const check = (error: unknown): boolean => {
       assert.ok(error instanceof Error);
-      assert.match(error.message, /saved profiles already exist/);
+      assert.match(error.message, /vault key could not be found/);
+      assert.match(error.message, /left untouched/);
+      assert.match(error.message, /only remove saved profiles as a last resort/i);
       assertNoSecrets(error, [COOKIE]);
       return true;
     };

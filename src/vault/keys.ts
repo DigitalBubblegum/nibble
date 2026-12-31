@@ -11,7 +11,7 @@ const PROFILE_FILE = /^[a-z0-9-]{1,40}\.enc$/;
 const UNREADABLE = "The keychain vault key is unreadable. Unlock the keychain and retry.";
 const STORE_FAILED = "Could not store the vault key in the system keychain. Unlock the keychain and retry.";
 const KEY_NOT_FOUND =
-  "The system keychain has no vault key, but saved profiles already exist, so Nibble will not create a new key over them. Unlock the keychain and retry. If the old key is gone for good, remove the saved profiles to start a new vault.";
+  "The vault key could not be found in the system keychain. Your saved logins are still on disk and were left untouched; Nibble did not make a new key. Check that the keychain is unlocked and holds the Nibble vault key, then retry. If you saved these logins with NIBBLE_KEY, use that same NIBBLE_KEY on a machine without a keychain. Only remove saved profiles as a last resort, once you are sure no key can open them.";
 
 interface CommandResult {
   code: number | null;
