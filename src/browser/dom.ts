@@ -142,12 +142,52 @@ export function isTextInput(el: Element): boolean {
   return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
 }
 
-/** Values of password fields, including inside open shadow roots. */
+/**
+ * Whether a text box hides its characters the way a password box does,
+ * through `-webkit-text-security` or `text-security`. Such boxes are treated as password fields.
+ */
+export function hidesText(el: Element): boolean {
+  const textTypes = ["", "text", "search", "tel", "url", "email", "number"];
+  const textBox =
+    (el instanceof HTMLInputElement && textTypes.includes(el.type)) ||
+    el instanceof HTMLTextAreaElement ||
+    (el instanceof HTMLElement && el.isContentEditable);
+  if (!textBox) return false;
+  const style = getComputedStyle(el);
+  return [style.getPropertyValue("-webkit-text-security"), style.getPropertyValue("text-security")].some(
+    (value) => value.trim() !== "" && value.trim() !== "none",
+  );
+}
+
+/**
+ * Values of password fields, and of text boxes that hide their characters,
+ * including inside open shadow roots.
+ */
 export function passwordValues(): string[] {
+  const textTypes = ["", "text", "search", "tel", "url", "email", "number"];
+  const hides = (el: Element): boolean => {
+    const style = getComputedStyle(el);
+    return [style.getPropertyValue("-webkit-text-security"), style.getPropertyValue("text-security")].some(
+      (value) => value.trim() !== "" && value.trim() !== "none",
+    );
+  };
   const values: string[] = [];
   const visit = (root: Document | ShadowRoot): void => {
     for (const input of root.querySelectorAll('input[type="password"]')) {
       if (input instanceof HTMLInputElement && input.value.length > 0) values.push(input.value);
+    }
+    for (const box of root.querySelectorAll("input, textarea, [contenteditable]")) {
+      if (!hides(box)) continue;
+      if (box instanceof HTMLInputElement && textTypes.includes(box.type) && box.value.length > 0) {
+        values.push(box.value);
+      } else if (box instanceof HTMLTextAreaElement && box.value.length > 0) {
+        values.push(box.value);
+      } else if (box instanceof HTMLElement && box.isContentEditable) {
+        const raw = box.textContent.trim();
+        const text = raw.replace(/\s+/g, " ");
+        if (raw.length > 0) values.push(raw);
+        if (text !== raw) values.push(text);
+      }
     }
     for (const host of root.querySelectorAll("*")) {
       if (host.shadowRoot) visit(host.shadowRoot);

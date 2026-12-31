@@ -501,7 +501,8 @@ export class Session implements BrowserSession {
     element: PageElement,
   ): Promise<{ listbox: boolean; typeable: boolean }> {
     const info = await handle.evaluate(dom.describeControl);
-    if (element.inputType === "password" || info.type === "password") {
+    const hidden = await handle.evaluate(dom.hidesText).catch(() => false);
+    if (element.inputType === "password" || info.type === "password" || hidden) {
       throw new BrowserError(
         `${ref} is a password field. Nibble never opens, reads or types into password fields; leave it to the owner.`,
       );
@@ -762,8 +763,60 @@ export class Session implements BrowserSession {
       throw error;
     }
     await this.#replaceHandles(captured.handles);
-    this.#state = { ...captured.state, messages: [...captured.state.messages, ...dialogs] };
+    const state = await this.#markHiddenText(captured.state, captured.handles, secrets);
+    this.#state = { ...state, messages: [...state.messages, ...dialogs] };
     return this.#state;
+  }
+
+  /**
+   * Marks text boxes that hide their characters as password fields, so the always-deny rule
+   * covers them, and masks what they hold wherever it shows in the state.
+   */
+  async #markHiddenText(
+    state: PageState,
+    handles: Map<Ref, ElementHandle>,
+    secrets: readonly string[],
+  ): Promise<PageState> {
+    const hidden = await Promise.all(
+      state.elements.map(async (element) => {
+        const handle = handles.get(element.ref);
+        if (handle === undefined || element.inputType === "password") return false;
+        const found: unknown = await withTimeout(
+          handle.evaluate(dom.hidesText).catch(() => false),
+          EVALUATE_MS,
+          false,
+        );
+        return found === true;
+      }),
+    );
+    const elements = state.elements.map((element, index): PageElement => {
+      const masked: PageElement = {
+        ...element,
+        key: {
+          ...element.key,
+          label: mask(element.key.label, secrets),
+          frames: element.key.frames.map((frame) => mask(frame, secrets)),
+        },
+      };
+      if (element.key.group !== undefined) masked.key.group = mask(element.key.group, secrets);
+      if (element.value !== undefined) masked.value = mask(element.value, secrets);
+      if (element.options) masked.options = element.options.map((option) => mask(option, secrets));
+      if (element.accept) masked.accept = element.accept.map((item) => mask(item, secrets));
+      if (hidden[index] === true) {
+        masked.inputType = "password";
+        if (element.value) masked.value = "••••";
+        else delete masked.value;
+      }
+      return masked;
+    });
+    return {
+      ...state,
+      url: mask(state.url, secrets),
+      title: mask(state.title, secrets),
+      content: mask(state.content, secrets),
+      messages: state.messages.map((message) => mask(message, secrets)),
+      elements,
+    };
   }
 
   async #replaceHandles(next: Map<Ref, ElementHandle>): Promise<void> {

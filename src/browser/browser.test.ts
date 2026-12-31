@@ -266,6 +266,74 @@ test("reading options never types, and password fields are never opened or typed
   });
 });
 
+test("text boxes that hide their characters are marked as password fields and masked", async () => {
+  await withSession(server.url("simple-form"), async (session) => {
+    await session.page.evaluate(() => {
+      const style = document.createElement("style");
+      style.textContent = ".hush { -webkit-text-security: disc; } .plain { -webkit-text-security: none; }";
+      document.head.append(style);
+      const pin = document.createElement("input");
+      pin.type = "text";
+      pin.className = "hush";
+      pin.setAttribute("aria-label", "Card PIN");
+      pin.value = "zq4821";
+      const blank = document.createElement("input");
+      blank.setAttribute("style", "-webkit-text-security: square");
+      blank.setAttribute("aria-label", "Empty PIN");
+      const note = document.createElement("textarea");
+      note.className = "hush";
+      note.setAttribute("aria-label", "Recovery words");
+      note.value = "maple orbit lantern";
+      const box = document.createElement("div");
+      box.contentEditable = "true";
+      box.setAttribute("role", "textbox");
+      box.className = "hush";
+      box.setAttribute("aria-label", "Typed code");
+      box.textContent = "kx77ab";
+      const picker = document.createElement("input");
+      picker.className = "hush";
+      picker.setAttribute("role", "combobox");
+      picker.setAttribute("aria-label", "Hidden picker");
+      const plain = document.createElement("input");
+      plain.className = "plain";
+      plain.setAttribute("aria-label", "Nickname");
+      plain.value = "Ada";
+      const echo = document.createElement("p");
+      echo.textContent = "Echo zq4821 maple orbit lantern kx77ab";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Echo the PIN";
+      button.addEventListener("click", () => {
+        alert(`Your PIN is ${pin.value}`);
+      });
+      document.querySelector("form")?.prepend(pin, blank, note, box, picker, plain, echo, button);
+    });
+
+    let state = await session.refresh();
+    for (const label of ["Card PIN", "Recovery words", "Typed code"]) {
+      const element = find(state, label);
+      assert.equal(element.inputType, "password", label);
+      assert.equal(element.value, "••••", label);
+    }
+    const blank = find(state, "Empty PIN");
+    assert.equal(blank.inputType, "password");
+    assert.equal(blank.value, undefined);
+    assert.equal(find(state, "Hidden picker").inputType, "password");
+    assert.notEqual(find(state, "Nickname").inputType, "password");
+    assert.equal(find(state, "Nickname").value, "Ada");
+    const shown = JSON.stringify(state);
+    for (const secret of ["zq4821", "maple orbit lantern", "kx77ab"])
+      assert.ok(!shown.includes(secret), secret);
+
+    const picker = ref(state, "Hidden picker");
+    await assert.rejects(session.options(picker), /password field/);
+    await assert.rejects(session.perform({ kind: "select", ref: picker, values: ["abc"] }), /password field/);
+
+    state = await session.perform({ kind: "click", ref: ref(state, "Echo the PIN", "button") });
+    assert.ok(state.messages.includes("Dialog: Your PIN is ••••"), state.messages.join(" | "));
+  });
+});
+
 test("a listbox is never clicked open, so no option is chosen by accident", async () => {
   await withSession(server.url("simple-form"), async (session) => {
     await session.page.evaluate(() => {
