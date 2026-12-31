@@ -50,34 +50,37 @@ export function shortenUrl(value: string): string {
 
 /** Shorten every rendered URL in markdown, HTML attributes or bare text. */
 export function shortenUrlsInText(text: string): string {
-  let out = replaceMarkdownUrls(text);
-  out = out.replace(
-    /\b((?:href|src|action)\s*=\s*["'])([^"']+)(["'])/gi,
-    (_match, open: string, url: string, close: string) => `${open}${shortenUrl(url)}${close}`,
+  const out = text.replace(
+    /\b((?:href|src|action)\s*=\s*)(["'])(.*?)\2/gi,
+    (_match, open: string, mark: string, url: string) => `${open}${mark}${shortenUrl(url)}${mark}`,
   );
-  return replaceBareUrls(out);
+  return replaceMarkdownUrls(out);
 }
 
+/**
+ * Walk the text once. A closed markdown link target is shortened as a target, and the text
+ * between targets (including link text) is shortened as bare text, so neither pass runs
+ * across the other. An unclosed "](" is plain text.
+ */
 function replaceMarkdownUrls(text: string): string {
   let out = "";
+  let plainStart = 0;
   let index = 0;
   while (index < text.length) {
     const start = text.indexOf("](", index);
-    if (start === -1) {
-      out += text.slice(index);
-      break;
-    }
+    if (start === -1) break;
     const destStart = start + 2;
     const destEnd = markdownDestEnd(text, destStart);
     if (destEnd === -1) {
-      out += text.slice(index);
-      break;
+      index = destStart;
+      continue;
     }
-    out += text.slice(index, destStart);
+    out += `${replaceBareUrls(text.slice(plainStart, start))}](`;
     out += shortenMarkdownDest(text.slice(destStart, destEnd));
+    plainStart = destEnd;
     index = destEnd;
   }
-  return out;
+  return out + replaceBareUrls(text.slice(plainStart));
 }
 
 function markdownDestEnd(text: string, destStart: number): number {
@@ -115,12 +118,12 @@ function shortenMarkdownDest(dest: string): string {
     const close = trimmed.indexOf(">");
     if (close !== -1) {
       const url = trimmed.slice(1, close);
-      return `${leading}<${shortenUrl(url)}>${trimmed.slice(close + 1)}`;
+      return `${leading}<${shortenUrl(url)}>${replaceBareUrls(trimmed.slice(close + 1))}`;
     }
   }
   const space = firstUnescapedSpace(trimmed);
   const raw = space === -1 ? trimmed : trimmed.slice(0, space);
-  const rest = space === -1 ? "" : trimmed.slice(space);
+  const rest = space === -1 ? "" : replaceBareUrls(trimmed.slice(space));
   return `${leading}${escapeMarkdownUrl(shortenUrl(unescapeMarkdownUrl(raw)))}${rest}`;
 }
 
@@ -148,40 +151,37 @@ function replaceBareUrls(text: string): string {
   let out = "";
   let index = 0;
   while (index < text.length) {
-    const dest = text.indexOf("](", index);
     const start = bareUrlStart(text, index);
-    if (start === -1) {
-      out += text.slice(index);
-      break;
-    }
-    if (dest !== -1 && dest < start) {
-      const destEnd = markdownDestEnd(text, dest + 2);
-      if (destEnd !== -1 && destEnd >= start) {
-        out += text.slice(index, destEnd + 1);
-        index = destEnd + 1;
-        continue;
-      }
-    }
+    if (start === -1) break;
     const end = bareUrlEnd(text, start);
     out += text.slice(index, start);
     out += shortenBareUrl(text.slice(start, end));
     index = end;
   }
-  return out;
+  return out + text.slice(index);
 }
 
+/** Any scheme:// or mailto:, even straight after an underscore, escape or digit. */
 function bareUrlStart(text: string, from: number): number {
-  const slice = text.slice(from);
-  const match = /(?<![\w+.-])[a-z][a-z\d+.-]*:\/\//i.exec(slice);
+  const match = /(?<![A-Za-z])(?:[a-z][a-z\d+.-]*:\/\/|mailto:)/i.exec(text.slice(from));
   if (!match) return -1;
   return from + match.index;
 }
 
+/**
+ * The path ends at whitespace, a quote, an angle bracket or an unmatched ")". Once a "?" or
+ * "#" starts the query or fragment, everything up to the next whitespace belongs to the URL,
+ * apart from trailing punctuation, so no part of the query is left behind as prose.
+ */
 function bareUrlEnd(text: string, start: number): number {
   let end = start;
   let depth = 0;
   while (end < text.length) {
     const char = text.charAt(end);
+    const next = text.charAt(end + 1);
+    if (char === "?" || char === "#" || (char === "\\" && (next === "?" || next === "#"))) {
+      return queryEnd(text, end);
+    }
     if (char === "\\") {
       end += end + 1 < text.length ? 2 : 1;
       continue;
@@ -195,6 +195,13 @@ function bareUrlEnd(text: string, start: number): number {
     end += 1;
   }
   while (end > start && /[.,;:!?]$/.test(text.slice(start, end))) end -= 1;
+  return end;
+}
+
+function queryEnd(text: string, queryStart: number): number {
+  let end = queryStart;
+  while (end < text.length && !/\s/.test(text.charAt(end))) end += 1;
+  while (end > queryStart + 1 && /[.,;:!?)\]}"'>*_~]/.test(text.charAt(end - 1))) end -= 1;
   return end;
 }
 
