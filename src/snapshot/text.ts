@@ -135,8 +135,9 @@ function firstUnescapedSpace(value: string): number {
   return -1;
 }
 
+/** Undo CommonMark backslash escapes (any ASCII punctuation) in a link target. */
 function unescapeMarkdownUrl(value: string): string {
-  return value.replace(/\\([()\\])/g, "$1");
+  return value.replace(/\\([!-/:-@[-`{-~])/g, "$1");
 }
 
 function escapeMarkdownUrl(value: string): string {
@@ -171,7 +172,7 @@ function replaceBareUrls(text: string): string {
 
 function bareUrlStart(text: string, from: number): number {
   const slice = text.slice(from);
-  const match = /https?:\/\//i.exec(slice);
+  const match = /(?<![\w+.-])[a-z][a-z\d+.-]*:\/\//i.exec(slice);
   if (!match) return -1;
   return from + match.index;
 }
@@ -197,42 +198,41 @@ function bareUrlEnd(text: string, start: number): number {
   return end;
 }
 
+/** Bare text keeps its markdown escapes as written; only the query, fragment and userinfo go. */
 function shortenBareUrl(value: string): string {
-  const escaped = /\\[()\\]/.test(value);
-  const shortened = shortenUrl(unescapeMarkdownUrl(value));
-  return escaped ? escapeMarkdownUrl(shortened) : shortened;
+  return shortenUrl(value);
 }
 
+/**
+ * Cut by hand, not with the URL parser: the parser turns backslashes into slashes and
+ * rejects some URLs (such as a bad port), which would corrupt the path or keep userinfo.
+ */
 function shortenAbsoluteUrl(value: string): string | undefined {
-  const protocolRelative = value.startsWith("//");
-  const hasScheme = /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(value);
-  if (!protocolRelative && !hasScheme) return undefined;
-  try {
-    const parsed = new URL(protocolRelative ? `https:${value}` : value);
-    const hadQuery = value.includes("?");
-    const hadHash = value.includes("#");
-    const hadUser = parsed.username !== "" || parsed.password !== "";
-    if (!hadQuery && !hadHash && !hadUser) return value;
-    if (protocolRelative || parsed.protocol === "http:" || parsed.protocol === "https:") {
-      const prefix = protocolRelative ? "//" : `${parsed.protocol}//`;
-      const shortened = `${prefix}${parsed.host}${parsed.pathname}`;
-      return hadQuery ? `${shortened}${QUERY_MARK}` : shortened;
-    }
-    return shortenNonHierarchicalUrl(value, hadQuery);
-  } catch {
-    return undefined;
-  }
+  const scheme = /^[a-zA-Z][a-zA-Z\d+.-]*:/.exec(value);
+  const authorityStart = value.startsWith("//")
+    ? 2
+    : scheme && value.startsWith("//", scheme[0].length)
+      ? scheme[0].length + 2
+      : -1;
+  if (authorityStart === -1) return scheme ? cutQueryAndFragment(value) : undefined;
+  const authorityEnd = firstIndexOfAny(value, "/\\?#", authorityStart);
+  const authority = value.slice(authorityStart, authorityEnd);
+  const host = authority.slice(authority.lastIndexOf("@") + 1);
+  return `${value.slice(0, authorityStart)}${host}${cutQueryAndFragment(value.slice(authorityEnd))}`;
 }
 
-function shortenNonHierarchicalUrl(value: string, hadQuery: boolean): string {
-  const hash = value.indexOf("#");
-  const withoutHash = hash === -1 ? value : value.slice(0, hash);
-  const query = withoutHash.indexOf("?");
-  const base = query === -1 ? withoutHash : withoutHash.slice(0, query);
-  return hadQuery || query !== -1 ? `${base}${QUERY_MARK}` : base;
+function firstIndexOfAny(value: string, chars: string, from: number): number {
+  for (let i = from; i < value.length; i += 1) {
+    if (chars.includes(value.charAt(i))) return i;
+  }
+  return value.length;
 }
 
 function shortenRelativeUrl(value: string): string {
+  return cutQueryAndFragment(value);
+}
+
+function cutQueryAndFragment(value: string): string {
   const hash = value.indexOf("#");
   const withoutHash = hash === -1 ? value : value.slice(0, hash);
   const query = withoutHash.indexOf("?");
