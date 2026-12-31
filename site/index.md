@@ -25,7 +25,7 @@ Context tokens per task, median of correct runs (lower is better):
 | Fill in ten job forms in one conversation | 100,807 tokens (2 of 5 correct; $4.74 for all 5 runs) | 6,847 tokens (5 of 5 correct; $0.36 for all 5 runs) | Not measured yet | Coming soon: not run yet | Coming soon: not run yet |
 
 - Model and tools: claude-sonnet-5-6 on 2026-12-30, with @playwright/mcp 0.0.88, claude-code 2.1.358.
-- 60 runs in all, costing $7.87. Runs that failed or got an answer wrong: Screenshots, fill in ten job forms in one conversation: runs 1, 4 and 5. No run was dropped.
+- 60 runs in all, costing $7.87. Runs that failed or got an answer wrong: Screenshots, fill in ten job forms in one conversation: runs 1, 4 and 5. None of these 60 runs was dropped.
 - The 80% target has not been evaluated, because Nibble has no results yet.
 <!-- /build:results -->
 
@@ -48,7 +48,7 @@ npm run build
 claude mcp add --scope user nibble -- node "$PWD/dist/cli/index.js" mcp
 ```
 
-Other apps that run local MCP servers: command `node`, arguments `/absolute/path/to/nibble/dist/cli/index.js mcp`. On Linux, if Chromium is missing system libraries, use `npx playwright install --with-deps chromium`.
+Other apps that run local MCP servers: command `node`, arguments `/absolute/path/to/nibble/dist/cli/index.js mcp`. On Linux, if Chromium is missing system libraries, use `npx playwright install --with-deps chromium` (it uses sudo).
 
 ## Check the numbers
 
@@ -56,8 +56,9 @@ The benchmark spends your own Claude usage and asks before it starts. See https:
 
 ## Limits
 
-- Approving a submission needs the command line, which is still in review. At the default approval level, an agent fills in a form but stops before it submits.
+- Approving anything Nibble asks about needs the command line, which is still in review. At the default approval level, an agent fills in a form but stops before it submits.
 - Taking over at a CAPTCHA and saving logins also wait for the command line.
+- Nibble decides what counts as submitting from button and key labels, in English for now. A misleading or untranslated label can get past it, so `final` may not stop before every submit. Use `dryRun` or `everything` on sites you don't trust.
 - No Windows, no CAPTCHA solving, no bot-detection evasion, no attaching to an open browser.
 - Page text is untrusted. Nibble drops hidden text and labels page content, which makes prompt injection harder but does not prevent it. The approval rules are the real control.
 - Agents get no approve tool, but an agent with unrestricted shell access running as your user could still get around that.
@@ -65,7 +66,7 @@ The benchmark spends your own Claude usage and asks before it starts. See https:
 
 ## Approval levels
 
-Set by the owner in `~/.config/nibble/security.json`: `everything` asks before every step, `final` (the default) asks before submitting, `yolo` submits without asking. Filling in password fields is always refused.
+Set by the owner in `~/.config/nibble/security.json`: `everything` asks before every step, `final` (the default) asks before submitting, `yolo` submits without asking. Filling in password fields is always refused. File uploads are refused until the owner lists the folders they may come from in `uploadRoots`.
 
 ## Waitlist
 

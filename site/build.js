@@ -56,7 +56,9 @@ export function parseReport(text) {
   if (!isRecord(value.totals) || !isCount(value.totals.runs) || !Number.isFinite(value.totals.costUsd)) {
     fail("totals missing");
   }
-  if (!isRecord(value.target80) || typeof value.target80.reason !== "string") fail("target80 missing");
+  if (!isRecord(value.target80) || typeof value.target80.reason !== "string" || !("met" in value.target80)) {
+    fail("target80 missing");
+  }
   // The site has no wording for an evaluated target yet, so it refuses to guess one.
   if (value.target80.met !== null) {
     throw new Error("bench/report.json evaluates the 80% target. Update site/build.js to show the result.");
@@ -154,7 +156,7 @@ function summary(report) {
         : `Runs that failed or got an answer wrong: ${failed.join("; ")}.`,
     dropped:
       report.dropped === 0
-        ? "No run was dropped."
+        ? `None of these ${num(report.runs)} runs was dropped.`
         : `${num(report.dropped)} runs were dropped and are listed in the report.`,
     target: report.cells.some((c) => c.arm.startsWith("nibble"))
       ? `The report says: ${report.target}`

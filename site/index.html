@@ -284,7 +284,7 @@ Remote role<span class="wide"> on the payments team</span>.
           </li>
           <li>
             60 runs in all, costing $7.87. Runs that failed or got an answer wrong: Screenshots, fill in ten
-            job forms in one conversation: runs 1, 4 and 5. No run was dropped.
+            job forms in one conversation: runs 1, 4 and 5. None of these 60 runs was dropped.
           </li>
           <li>The 80% target has not been evaluated, because Nibble has no results yet.</li>
         </ul>
@@ -321,6 +321,7 @@ Remote role<span class="wide"> on the payments team</span>.
           the code and its own copy of Chromium, and build it:
         </p>
         <pre
+          role="region"
           tabindex="0"
           aria-label="Install commands"
         ><code>git clone https://github.com/DigitalBubblegum/nibble.git
@@ -330,6 +331,7 @@ npx playwright install chromium
 npm run build</code></pre>
         <p>Then connect it to your AI app. For Claude Code, run this in the same folder:</p>
         <pre
+          role="region"
           tabindex="0"
           aria-label="Connect to Claude Code"
         ><code>claude mcp add --scope user nibble -- node "$PWD/dist/cli/index.js" mcp</code></pre>
@@ -338,7 +340,7 @@ npm run build</code></pre>
           <code>/absolute/path/to/nibble/dist/cli/index.js mcp</code>. Nibble starts a small background
           process when your app starts it, and opens its browser with the first page. On Linux, if Chromium is
           missing system libraries, run <code>npx playwright install --with-deps chromium</code> instead; it
-          asks for your password.
+          uses sudo, which may ask for your password.
         </p>
         <!-- TODO(13-site): link the setup guide (docs/setup.md) here once it is on main. -->
       </section>
@@ -351,6 +353,7 @@ npm run build</code></pre>
           plans and asks before it starts.
         </p>
         <pre
+          role="region"
           tabindex="0"
           aria-label="Benchmark commands"
         ><code>node bench/run.ts --arm screenshots --max-budget-usd 2
@@ -368,10 +371,15 @@ node bench/make-report.ts --in bench/results/screenshots-….json \
         <h2 id="limits-title">What it can't do yet</h2>
         <ul>
           <li>
-            Approving a submission needs Nibble's command line, which is still in review. At the default
-            approval level, an agent can fill in a form but stops before it submits.
+            Approving anything Nibble asks about needs its command line, which is still in review. At the
+            default approval level, an agent can fill in a form but stops before it submits.
           </li>
           <li>Taking over a page at a CAPTCHA and saving logins also wait for the command line.</li>
+          <li>
+            Nibble decides what counts as submitting from button and key labels, in English for now. A
+            misleading or untranslated label can get past it, so <code>final</code> may not stop before every
+            submit. Use <code>dryRun</code> or <code>everything</code> on sites you don't trust.
+          </li>
           <li>
             Windows is not supported. Nibble does not solve CAPTCHAs, try to get past bot detection, or attach
             to a browser you already have open.
@@ -417,8 +425,9 @@ node bench/make-report.ts --in bench/results/screenshots-….json \
           <h2>You hold the leash</h2>
           <p>
             One file, <code>~/.config/nibble/security.json</code>, decides how much your agent can do before
-            it has to ask you. Filling in password fields is always refused. At a CAPTCHA, Nibble stops and
-            sounds an alarm on your computer.
+            it has to ask you. Filling in password fields is always refused, and file uploads are refused
+            until you list the folders they may come from in <code>uploadRoots</code>. At a CAPTCHA, Nibble
+            stops and sounds an alarm on your computer.
           </p>
         </div>
         <dl>
@@ -487,7 +496,7 @@ node bench/make-report.ts --in bench/results/screenshots-….json \
           <li data-feature="08-handoff" data-state="done">
             <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/08-handoff/spec.md"
               >Alarm</a
-            ><span class="what">Calls you when a human is needed</span><span class="state">Built</span>
+            ><span class="what">Sounds an alarm when a human is needed</span><span class="state">Built</span>
           </li>
           <li data-feature="09-engine" data-state="done">
             <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/09-engine/spec.md"
