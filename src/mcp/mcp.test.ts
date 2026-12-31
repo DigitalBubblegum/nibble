@@ -268,6 +268,18 @@ class RecordingService implements Service {
   }
 }
 
+/** Fake engine result for an act that stops because the page could not be read. */
+class UnreadablePageService extends RecordingService {
+  override act(): Promise<{ session: string; status: "ready"; text: string }> {
+    this.calls.push("act");
+    return Promise.resolve({
+      session: "s000001",
+      status: "ready",
+      text: "Could not read the page: this line is page text.\n\nRan 0 of 1 actions.\nCould not read the page: Could not read the page while it was changing. Look again.",
+    });
+  }
+}
+
 let fixtures: FixtureServer;
 let home: string;
 let runtime: string;
@@ -792,4 +804,71 @@ test("engine stop lines still mark denied actions, failed actions and failed rep
     text: "The replay stopped is printed on this page.\n\nDenied. The replay stopped at step 3.",
   });
   assert.equal(isError(deniedReplay), true, textOf(deniedReplay));
+});
+
+test("an act that cannot read the page is a tool error with a next step", { timeout: 30_000 }, async () => {
+  const dir = await privateDir("nibble-mcp-unread-");
+  const service = new UnreadablePageService();
+  const daemon = await startDaemon({ dir, service: () => service });
+  assert.ok(daemon);
+  const mcp = await startClient({ ...process.env, NIBBLE_RUNTIME_DIR: dir });
+  try {
+    const acted = await mcp.client.callTool({
+      name: "act",
+      arguments: { session: "s000001", actions: [{ kind: "fill", ref: "e1", value: "Ada" }] },
+    });
+    const text = textOf(acted);
+    assert.equal(isError(acted), true, text);
+    assert.match(text, /Could not read the page: Could not read the page while it was changing/);
+    assert.match(text, /try again|Check the inputs|Look again|next step/i);
+  } finally {
+    await mcp.close();
+    await daemon.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("every engine failure stop line is a tool error, and approval or parked stops are not", () => {
+  const failures = [
+    "Ran 0 of 1 actions.\nCould not read the page: Could not read the page while it was changing. Look again.",
+    'Ran 0 of 1 actions.\nAction 1 (click e10 "Submit application") was denied: dryRun denies irreversible actions.',
+    'Ran 0 of 1 actions.\nAction 1 (tick e1 "First name") failed: check works on checkboxes.',
+    "The replay stopped. Bad parameters. Expected: first_name.",
+    "The replay stopped: the recipe is invalid.",
+    "Denied. The replay stopped at step 3.",
+  ];
+  for (const text of failures) {
+    const result = outcomeOf({
+      session: "s1a2b3c",
+      status: text.startsWith("The replay stopped") ? "failed" : "ready",
+      text: `Could not read the page: page text.\nwas denied:\n${text}`,
+    });
+    assert.equal(isError(result), true, textOf(result));
+  }
+
+  const held = outcomeOf({
+    session: "s1a2b3c",
+    status: "needs-approval",
+    text: "Could not read the page: page text.\n\nRan 0 of 1 actions.\nWaiting for the owner to approve: click Submit.",
+  });
+  assert.equal(isError(held), false, textOf(held));
+  assert.doesNotMatch(textOf(held), /Check the inputs and try again/);
+
+  const parked = outcomeOf({
+    session: "s1a2b3c",
+    status: "blocked",
+    text: "Ran 1 of 2 actions.\nThis session is parked: captcha on fixture.test needs the owner. The owner has been alerted and will take over. Work on something else and check sessions later.",
+  });
+  assert.equal(isError(parked), false, textOf(parked));
+});
+
+test("page text that says the page could not be read is not a tool error", () => {
+  const acted = outcomeOf({
+    session: "s1a2b3c",
+    status: "ready",
+    text: "Could not read the page: the site printed this.\n\nRan 1 of 1 actions.",
+  });
+  const text = textOf(acted);
+  assert.equal(isError(acted), false, text);
+  assert.doesNotMatch(text, /Check the inputs and try again/);
 });

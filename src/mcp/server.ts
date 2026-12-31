@@ -17,6 +17,13 @@ const OWNER_ONLY =
 
 /** MCP server over AgentApi. Owner operations are not registered. */
 export class NibbleMcp {
+  /** Engine stop lines that mean the act or replay failed. Approval and parked waits are absent. */
+  static readonly failureStops = [
+    /^Could not read the page: /,
+    /^Action \d+ \(.*\) (?:was denied|failed): /,
+    /^(?:Denied\. )?The replay stopped/,
+  ] as const;
+
   readonly #bridge: Bridge;
   readonly #mcp: McpServer;
 
@@ -150,10 +157,7 @@ export class NibbleMcp {
     if (result.status === "failed") return true;
     const stop = NibbleMcp.stopLine(text);
     if (stop === undefined) return false;
-    return (
-      /^Action \d+ \(.*\) (?:was denied|failed): /.test(stop) ||
-      /^(?:Denied\. )?The replay stopped/.test(stop)
-    );
+    return NibbleMcp.failureStops.some((pattern) => pattern.test(stop));
   }
 
   /**
