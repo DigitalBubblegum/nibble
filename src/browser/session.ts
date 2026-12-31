@@ -22,8 +22,11 @@ const QUIET_MS = 200;
 const SETTLE_MS = 5_000;
 const POLL_MS = 50;
 const EVALUATE_MS = 500;
-/** Snapshot roles of boxes that take typed text, the only ones that can hide their characters. */
-const TEXT_ROLES = new Set(["text", "textbox", "searchbox", "combobox", "listbox", "spinbutton"]);
+/**
+ * Snapshot roles of boxes that take typed text, the only ones that can hide their characters.
+ * The snapshot reports textboxes and searchboxes as "text".
+ */
+const TEXT_ROLES = new Set(["text", "combobox", "listbox", "spinbutton"]);
 const ACTION_MS = 5_000;
 const GOTO_MS = 30_000;
 const DIALOG_LIMIT = 300;
@@ -779,7 +782,8 @@ export class Session implements BrowserSession {
     handles: Map<Ref, ElementHandle>,
     secrets: readonly string[],
   ): Promise<PageState> {
-    // A check that times out counts as hidden, so the always-deny rule fails closed.
+    // A check that times out counts as hidden, so the always-deny rule fails closed:
+    // a slow page may get a text box or custom picker refused, never a password box filled.
     const hidden = await Promise.all(
       state.elements.map(async (element): Promise<{ hides: boolean; filled: boolean }> => {
         const handle = handles.get(element.ref);

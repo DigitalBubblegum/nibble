@@ -191,8 +191,13 @@ export function passwordValues(): string[] {
       } else if (box instanceof HTMLTextAreaElement) {
         add(box.value);
       } else if (box instanceof HTMLElement && box.isContentEditable) {
+        // innerText follows the hidden rendering, so the forms come from the DOM: the whole text,
+        // each text node and each child element, as content lines and labels show them.
         add(box.textContent);
-        add(box.innerText);
+        const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node !== null; node = walker.nextNode())
+          add(node.textContent ?? "");
+        for (const child of box.querySelectorAll("*")) add(child.textContent);
       }
     }
     for (const host of root.querySelectorAll("*")) {
