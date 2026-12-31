@@ -836,6 +836,66 @@ test("a radio click is logged like typed input", async () => {
   assertChoiceLoggedLikeTypedInput(written, line, "radio", chosen, "Relocate");
 });
 
+test("an unnamed radio click is logged without the answer label", async () => {
+  const chosen = "MARKER_UNNAMED_RADIO_X";
+  const target: ElementKey = { role: "radio", label: chosen, nth: 0, frames: [] };
+  const { written, line } = await appendAndRead("choice-unnamed-radio.jsonl", {
+    action: "click",
+    target,
+    detail: `click "${chosen}"`,
+  });
+  assert.equal(written.includes(chosen), false);
+  assert.ok(line.target);
+  assert.equal(line.target.role, "radio");
+  assert.equal(line.target.label, CHOICE_MARKER);
+  assert.equal(line.target.group, undefined);
+  assert.equal(line.target.nth, 0);
+  assert.deepEqual(line.target.frames, []);
+  assert.equal(line.detail, `click "${CHOICE_MARKER}"`);
+});
+
+test("a radiogroup radio click is logged without the chosen option", async () => {
+  const group = "Relocation";
+  const chosen = "MARKER_RADIOGROUP_YES";
+  const other = "MARKER_RADIOGROUP_NO";
+  const target: ElementKey = { role: "radio", label: group, group, nth: 0, frames: [] };
+  const snapshot = element({
+    ref: "e5",
+    key: target,
+    options: [chosen, other],
+    value: chosen,
+  });
+  const logFile = path.join(dir, "choice-radiogroup.jsonl");
+  const log = createActionLog(logFile);
+  for (const action of ["click", "select"] as const) {
+    await log.append({
+      session: "s1",
+      event: "action",
+      url: PAGE,
+      action,
+      target: snapshot.key,
+      effect: "allow",
+      ok: true,
+      detail: "held",
+    });
+  }
+  const written = await readFile(logFile, "utf8");
+  assert.equal(written.includes(chosen), false);
+  assert.equal(written.includes(other), false);
+  const lines = written
+    .trim()
+    .split("\n")
+    .map((row) => JSON.parse(row) as { action?: string; target?: ElementKey; detail?: string });
+  assert.equal(lines.length, 2);
+  for (const line of lines) {
+    assert.ok(line.target);
+    assert.equal(line.target.role, "radio");
+    assert.equal(line.target.label, CHOICE_MARKER);
+    assert.equal(line.target.group, group);
+    assert.equal(line.detail, "held");
+  }
+});
+
 test("an option click is logged like typed input", async () => {
   const chosen = "MARKER_OPTION_CANADA";
   const { written, line } = await appendAndRead("choice-option.jsonl", {
