@@ -1,11 +1,17 @@
 import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { readdir } from "node:fs/promises";
 import type { KeyStore } from "../contracts.ts";
 
 const KEY_BYTES = 32;
 const SERVICE = "nibble";
 const ACCOUNT = "vault";
 const COMMAND_MS = 10_000;
+const PROFILE_FILE = /^[a-z0-9-]{1,40}\.enc$/;
+const UNREADABLE = "The keychain vault key is unreadable. Unlock the keychain and retry.";
+const STORE_FAILED = "Could not store the vault key in the system keychain. Unlock the keychain and retry.";
+const KEY_NOT_FOUND =
+  "The vault key could not be found in the system keychain. Your saved logins are still on disk and were left untouched; Nibble did not make a new key. Check that the keychain is unlocked and holds the Nibble vault key, then retry. If you saved these logins with NIBBLE_KEY, use that same NIBBLE_KEY on a machine without a keychain. Only remove saved profiles as a last resort, once you are sure no key can open them.";
 
 interface CommandResult {
   code: number | null;
@@ -20,8 +26,9 @@ export class SystemKeyStore implements KeyStore {
   private readonly keychain: Keychain;
   private readonly env: EnvKey;
 
-  constructor() {
-    this.keychain = new Keychain(new Command());
+  /** `directory` is the vault's profile directory, checked before a new key is created. */
+  constructor(directory: string) {
+    this.keychain = new Keychain(new Command(), new ProfileCheck(directory));
     this.env = new EnvKey();
   }
 
@@ -69,13 +76,42 @@ class KeyBytes {
   }
 }
 
+/** Saved profiles mean a key already existed, so a new one must not be created. */
+class ProfileCheck {
+  private readonly directory: string;
+
+  constructor(directory: string) {
+    this.directory = directory;
+  }
+
+  async refuseIfProfilesExist(): Promise<void> {
+    let names: string[];
+    try {
+      names = await readdir(this.directory);
+    } catch (error) {
+      if (isNotFound(error)) return;
+      throw new Error(
+        "Could not check the vault directory before creating a key. Check the directory and retry.",
+        {
+          cause: error,
+        },
+      );
+    }
+    if (names.some((name) => PROFILE_FILE.test(name))) {
+      throw new Error(KEY_NOT_FOUND);
+    }
+  }
+}
+
 class Keychain {
   private readonly command: Command;
   private readonly keys: KeyBytes;
+  private readonly profiles: ProfileCheck;
 
-  constructor(command: Command) {
+  constructor(command: Command, profiles: ProfileCheck) {
     this.command = command;
     this.keys = new KeyBytes();
+    this.profiles = profiles;
   }
 
   async tryLoadOrCreate(): Promise<Uint8Array | undefined> {
@@ -103,6 +139,8 @@ class Keychain {
     if (lookup.code !== 1 || lookup.stderr.trim() !== "") {
       return undefined;
     }
+    // Exit 1 with no message can mean "not found" or a locked keychain that was not unlocked.
+    await this.profiles.refuseIfProfilesExist();
     const created = this.keys.create();
     const stored = await this.command.run(
       "secret-tool",
@@ -111,9 +149,20 @@ class Keychain {
     );
     if (stored.missing) return undefined;
     if (stored.code !== 0) {
-      throw new Error("Could not store the vault key in the system keychain. Unlock the keychain and retry.");
+      throw new Error(STORE_FAILED);
     }
+    const verify = await this.command.run("secret-tool", ["lookup", "service", SERVICE, "account", ACCOUNT]);
+    if (verify.missing || verify.code !== 0) {
+      throw new Error(STORE_FAILED);
+    }
+    this.assertSame(this.keys.decode(verify.stdout.trim(), UNREADABLE), created);
     return created;
+  }
+
+  private assertSame(saved: Uint8Array, created: Uint8Array): void {
+    if (saved.byteLength !== created.byteLength || !timingSafeEqual(saved, created)) {
+      throw new Error(STORE_FAILED);
+    }
   }
 
   private async macos(): Promise<Uint8Array | undefined> {
@@ -137,6 +186,7 @@ class Keychain {
         "Could not read the vault key from the system keychain. Unlock the keychain and retry.",
       );
     }
+    await this.profiles.refuseIfProfilesExist();
     const created = this.keys.create();
     const encoded = this.keys.encode(created);
     const stored = await this.command.run(
@@ -159,13 +209,7 @@ class Keychain {
     if (verify.missing || verify.code !== 0) {
       throw new Error("Could not store the vault key in the system keychain. Unlock the keychain and retry.");
     }
-    const saved = this.keys.decode(
-      verify.stdout.trim(),
-      "The keychain vault key is unreadable. Unlock the keychain and retry.",
-    );
-    if (saved.byteLength !== created.byteLength || !timingSafeEqual(saved, created)) {
-      throw new Error("Could not store the vault key in the system keychain. Unlock the keychain and retry.");
-    }
+    this.assertSame(this.keys.decode(verify.stdout.trim(), UNREADABLE), created);
     return created;
   }
 }
@@ -234,4 +278,8 @@ class Command {
       }
     });
   }
+}
+
+function isNotFound(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 }
