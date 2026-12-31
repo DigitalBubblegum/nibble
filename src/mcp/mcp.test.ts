@@ -1,0 +1,568 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type { Action } from "../contracts.ts";
+import { DaemonClient, PROTOCOL_VERSION, startDaemon, type Service } from "../daemon/index.ts";
+import { startFixtureServer, type FixtureServer } from "../../test/support/fixture-server.ts";
+
+const AGENT_TOOLS = ["act", "finish", "look", "open", "recipes", "replay", "sessions"] as const;
+const OWNER_OPS = [
+  "pending",
+  "decide",
+  "takeOver",
+  "resume",
+  "login",
+  "loginDone",
+  "approve",
+  "deny",
+  "takeover",
+  "stop",
+  "hello",
+] as const;
+
+/**
+ * bench/tokens.ts counts Claude stream usage, not text. Snapshot tests estimate
+ * tokens as length / 4, which is the repo's documented approximation.
+ */
+function estimatedTokens(text: string): number {
+  return text.length / 4;
+}
+
+function refOf(text: string, label: string): string {
+  for (const line of text.split("\n")) {
+    const match = /^(?:\+ )?(e\d+) \S+ "([^"]*)"/.exec(line);
+    if (match?.[2] === label && match[1] !== undefined) return match[1];
+  }
+  assert.fail(`no element "${label}" in:\n${text}`);
+}
+
+function textOf(result: unknown): string {
+  assert.ok(result !== null && typeof result === "object", "tool result is an object");
+  const body = result as { content?: unknown; structuredContent?: unknown };
+  const content = body.content;
+  assert.ok(Array.isArray(content), "tool result has content");
+  assert.equal(content.length, 1, "one text block");
+  const block = content[0] as { type?: string; text?: string };
+  assert.equal(block.type, "text");
+  assert.equal(typeof block.text, "string");
+  assert.equal(body.structuredContent, undefined);
+  return block.text ?? "";
+}
+
+function isError(result: unknown): boolean {
+  return result !== null && typeof result === "object" && (result as { isError?: boolean }).isError === true;
+}
+
+interface McpHandle {
+  client: Client;
+  transport: StdioClientTransport;
+  stderr: string[];
+  close: () => Promise<void>;
+}
+
+async function startClient(env: NodeJS.ProcessEnv): Promise<McpHandle> {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ["src/mcp/main.ts"],
+    env: env as Record<string, string>,
+    stderr: "pipe",
+  });
+  const stderr: string[] = [];
+  transport.stderr?.on("data", (chunk: Buffer | string) => {
+    stderr.push(String(chunk));
+  });
+  const client = new Client({ name: "nibble-mcp-test", version: "0.0.0" });
+  await client.connect(transport);
+  return {
+    client,
+    transport,
+    stderr,
+    close: async () => {
+      await client.close().catch(() => undefined);
+    },
+  };
+}
+
+async function privateDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  return dir;
+}
+
+/** Fake daemon that can drop the socket in the middle of a named operation. */
+class DroppingDaemon {
+  readonly calls: { op: string; ns: string }[] = [];
+  dropOn: { ns: string; op: string } | undefined;
+  readonly #dir: string;
+  readonly #server: Server;
+  readonly #sockets = new Set<Socket>();
+
+  constructor(dir: string, server: Server) {
+    this.#dir = dir;
+    this.#server = server;
+  }
+
+  static async start(dir: string): Promise<DroppingDaemon> {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const server = createServer();
+    const daemon = new DroppingDaemon(dir, server);
+    server.on("connection", (socket) => {
+      daemon.#accept(socket);
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(join(dir, "daemon.sock"), () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+    return daemon;
+  }
+
+  async close(): Promise<void> {
+    for (const socket of this.#sockets) socket.destroy();
+    await new Promise<void>((resolve) => {
+      this.#server.close(() => {
+        resolve();
+      });
+    });
+    await rm(this.#dir, { recursive: true, force: true });
+  }
+
+  #accept(socket: Socket): void {
+    this.#sockets.add(socket);
+    socket.setEncoding("utf8");
+    let buffered = "";
+    socket.on("data", (chunk: string) => {
+      buffered += chunk;
+      for (let end = buffered.indexOf("\n"); end !== -1; end = buffered.indexOf("\n")) {
+        const line = buffered.slice(0, end);
+        buffered = buffered.slice(end + 1);
+        this.#handle(socket, line);
+      }
+    });
+    socket.on("close", () => this.#sockets.delete(socket));
+    socket.on("error", () => undefined);
+  }
+
+  #handle(socket: Socket, line: string): void {
+    let parsed: { id?: number; ns?: string; op?: string };
+    try {
+      parsed = JSON.parse(line) as { id?: number; ns?: string; op?: string };
+    } catch {
+      socket.destroy();
+      return;
+    }
+    const ns = parsed.ns ?? "";
+    const op = parsed.op ?? "";
+    this.calls.push({ ns, op });
+    if (this.dropOn && this.dropOn.ns === ns && this.dropOn.op === op) {
+      this.dropOn = undefined;
+      socket.destroy();
+      return;
+    }
+    const id = parsed.id ?? 0;
+    if (ns === "control" && op === "hello") {
+      socket.write(
+        `${JSON.stringify({ id, ok: true, result: { version: PROTOCOL_VERSION, pid: process.pid } })}\n`,
+      );
+      return;
+    }
+    if (ns === "agent" && op === "sessions") {
+      socket.write(
+        `${JSON.stringify({ id, ok: true, result: [{ session: "sabc123", status: "ready" }] })}\n`,
+      );
+      return;
+    }
+    if (ns === "agent" && op === "look") {
+      socket.write(
+        `${JSON.stringify({
+          id,
+          ok: true,
+          result: { session: "sabc123", status: "ready", text: "looked" },
+        })}\n`,
+      );
+      return;
+    }
+    if (ns === "agent" && (op === "act" || op === "open" || op === "finish" || op === "replay")) {
+      socket.write(
+        `${JSON.stringify({
+          id,
+          ok: true,
+          result: { session: "sabc123", status: "ready", text: `did ${op}` },
+        })}\n`,
+      );
+      return;
+    }
+    socket.write(`${JSON.stringify({ id, ok: false, error: `Unknown operation ${op}.` })}\n`);
+  }
+}
+
+class RecordingService implements Service {
+  readonly calls: string[] = [];
+  openSessions = 0;
+  open(): Promise<{ session: string; status: "ready"; text: string }> {
+    this.calls.push("open");
+    return Promise.resolve({ session: "s000001", status: "ready", text: "opened" });
+  }
+  act(): Promise<{ session: string; status: "ready"; text: string }> {
+    this.calls.push("act");
+    return Promise.resolve({ session: "s000001", status: "ready", text: "acted" });
+  }
+  look(): Promise<{ session: string; status: "ready"; text: string }> {
+    this.calls.push("look");
+    return Promise.resolve({ session: "s000001", status: "ready", text: "looked" });
+  }
+  finish(): Promise<{ session: string; status: "finished"; text: string }> {
+    this.calls.push("finish");
+    return Promise.resolve({ session: "s000001", status: "finished", text: "finished" });
+  }
+  replay(): Promise<{ session: string; status: "ready"; text: string }> {
+    this.calls.push("replay");
+    return Promise.resolve({ session: "s000001", status: "ready", text: "replayed" });
+  }
+  sessions(): Promise<{ session: string; status: "ready" }[]> {
+    this.calls.push("sessions");
+    return Promise.resolve([{ session: "s000001", status: "ready" }]);
+  }
+  recipes(): Promise<{ name: string; startUrl: string; params: Record<string, string> }[]> {
+    this.calls.push("recipes");
+    return Promise.resolve([]);
+  }
+  pending(): Promise<[]> {
+    this.calls.push("pending");
+    return Promise.resolve([]);
+  }
+  decide(): Promise<{ session: string; status: "ready"; text: string }> {
+    this.calls.push("decide");
+    return Promise.resolve({ session: "s000001", status: "ready", text: "decided" });
+  }
+  takeOver(): Promise<void> {
+    this.calls.push("takeOver");
+    return Promise.resolve();
+  }
+  resume(): Promise<{ session: string; status: "ready"; text: string }> {
+    this.calls.push("resume");
+    return Promise.resolve({ session: "s000001", status: "ready", text: "resumed" });
+  }
+  login(): Promise<void> {
+    this.calls.push("login");
+    return Promise.resolve();
+  }
+  loginDone(): Promise<void> {
+    this.calls.push("loginDone");
+    return Promise.resolve();
+  }
+  sweep(): Promise<void> {
+    return Promise.resolve();
+  }
+  close(): Promise<void> {
+    return Promise.resolve();
+  }
+}
+
+let fixtures: FixtureServer;
+let home: string;
+let runtime: string;
+let resume: string;
+
+before(async () => {
+  fixtures = await startFixtureServer();
+  home = await privateDir("nibble-mcp-home-");
+  runtime = await privateDir("nibble-mcp-run-");
+  resume = join(home, "resume.pdf");
+  await writeFile(resume, "%PDF-1.4 fake resume\n");
+  await mkdir(join(home, ".config", "nibble"), { recursive: true });
+  await writeFile(
+    join(home, ".config", "nibble", "security.json"),
+    JSON.stringify({
+      approval: "final",
+      allowPrivateHosts: [fixtures.host],
+      uploadRoots: [home],
+    }),
+  );
+});
+
+after(async () => {
+  const stopper = new DaemonClient({ dir: runtime, start: false });
+  await stopper.stop().catch(() => undefined);
+  await stopper.close().catch(() => undefined);
+  await fixtures.close();
+  await rm(home, { recursive: true, force: true });
+  await rm(runtime, { recursive: true, force: true });
+});
+
+function liveEnv(): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    HOME: home,
+    NIBBLE_RUNTIME_DIR: runtime,
+    PLAYWRIGHT_BROWSERS_PATH:
+      process.env["PLAYWRIGHT_BROWSERS_PATH"] ?? join(process.env["HOME"] ?? "", ".cache", "ms-playwright"),
+  };
+}
+
+test("An MCP test client completes job-form as far as approval", { timeout: 60_000 }, async () => {
+  const mcp = await startClient(liveEnv());
+  try {
+    const opened = await mcp.client.callTool({
+      name: "open",
+      arguments: { url: fixtures.url("job-form"), mode: "act" },
+    });
+    assert.equal(isError(opened), false, textOf(opened));
+    const page = textOf(opened);
+    assert.match(page, /Session s[0-9a-f]{6} is ready/);
+    const session = /Session (s[0-9a-f]{6}) is /.exec(page)?.[1];
+    assert.ok(session);
+    const actions: Action[] = [
+      { kind: "fill", ref: refOf(page, "First name"), value: "Ada" },
+      { kind: "fill", ref: refOf(page, "Last name"), value: "Example" },
+      { kind: "fill", ref: refOf(page, "Email"), value: "ada@example.test" },
+      { kind: "upload", ref: refOf(page, "Resume"), path: resume },
+      { kind: "select", ref: refOf(page, "Country"), values: ["India"] },
+      { kind: "select", ref: refOf(page, "School"), values: ["Example University"] },
+      { kind: "select", ref: refOf(page, "Do you need visa sponsorship?"), values: ["No"] },
+      { kind: "fill", ref: refOf(page, "Why do you want to work here?"), value: "Tides" },
+      { kind: "fill", ref: refOf(page, "Salary expectation"), value: "100" },
+      { kind: "click", ref: refOf(page, "Submit application") },
+    ];
+    const held = await mcp.client.callTool({ name: "act", arguments: { session, actions } });
+    const heldText = textOf(held);
+    assert.match(heldText, /needs-approval|Waiting for the owner to approve/);
+    assert.match(heldText, /Session s[0-9a-f]{6} is /);
+    assert.equal(
+      fixtures.submissions.find((item) => item.fields["first_name"]?.[0] === "Ada"),
+      undefined,
+    );
+  } finally {
+    await mcp.close();
+  }
+});
+
+test(
+  "The tool list matches AgentApi exactly and is within its token limit",
+  { timeout: 30_000 },
+  async () => {
+    const mcp = await startClient(liveEnv());
+    try {
+      const listed = await mcp.client.listTools();
+      const names = listed.tools.map((tool) => tool.name).sort();
+      assert.deepEqual(names, [...AGENT_TOOLS]);
+      const packed = JSON.stringify(listed.tools);
+      const tokens = estimatedTokens(packed);
+      assert.ok(tokens < 1_200, `tool definitions estimated at ${String(tokens)} tokens`);
+      const joined = listed.tools.map((tool) => tool.description ?? "").join("\n");
+      assert.match(joined, /one `?act`?/i);
+      assert.match(joined, /diff/i);
+      assert.match(joined, /look/i);
+      assert.match(joined, /parked|other work/i);
+      for (const tool of listed.tools) {
+        assert.equal(tool.outputSchema, undefined, `${tool.name} must not advertise structured output`);
+      }
+    } finally {
+      await mcp.close();
+    }
+  },
+);
+
+test("No owner operation can be reached", { timeout: 30_000 }, async () => {
+  const dir = await privateDir("nibble-mcp-owner-");
+  const service = new RecordingService();
+  const daemon = await startDaemon({ dir, service: () => service });
+  assert.ok(daemon);
+  const mcp = await startClient({ ...process.env, NIBBLE_RUNTIME_DIR: dir });
+  try {
+    const listed = await mcp.client.listTools();
+    const names = listed.tools.map((tool) => tool.name);
+    for (const op of OWNER_OPS) {
+      assert.equal(names.includes(op), false, `${op} must not be listed`);
+      const result = await mcp.client.callTool({ name: op, arguments: { session: "s000001" } });
+      assert.equal(isError(result), true);
+      assert.match(textOf(result), /only the owner can/i);
+    }
+    assert.deepEqual(
+      service.calls.filter((op) => OWNER_OPS.includes(op as (typeof OWNER_OPS)[number])),
+      [],
+    );
+  } finally {
+    await mcp.close();
+    await daemon.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test(
+  "Standard output contains only protocol messages, even while the alarm is active",
+  { timeout: 60_000 },
+  async () => {
+    const child: ChildProcess = spawn(process.execPath, ["src/mcp/main.ts"], {
+      env: liveEnv(),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    let pending = "";
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      pending += chunk;
+      for (let end = pending.indexOf("\n"); end !== -1; end = pending.indexOf("\n")) {
+        stdout.push(pending.slice(0, end));
+        pending = pending.slice(end + 1);
+      }
+    });
+    child.stderr?.on("data", (chunk: string) => {
+      stderr.push(chunk);
+    });
+    const send = (message: unknown): void => {
+      child.stdin?.write(`${JSON.stringify(message)}\n`);
+    };
+    const waitFor = async (id: number): Promise<unknown> => {
+      for (let i = 0; i < 200; i += 1) {
+        for (const line of stdout) {
+          try {
+            const parsed = JSON.parse(line) as { id?: number };
+            if (parsed.id === id) return parsed;
+          } catch {
+            // Checked below: every stdout line must be JSON-RPC.
+          }
+        }
+        await delay(50);
+      }
+      assert.fail(`no reply for ${String(id)}; stdout=${stdout.join(" | ")} stderr=${stderr.join("")}`);
+    };
+    try {
+      send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "stdout-test", version: "0" },
+        },
+      });
+      await waitFor(1);
+      send({ jsonrpc: "2.0", method: "notifications/initialized" });
+      send({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "open", arguments: { url: fixtures.url("job-form"), mode: "act" } },
+      });
+      const opened = (await waitFor(2)) as { result?: { content?: { text?: string }[] } };
+      const page = opened.result?.content?.[0]?.text ?? "";
+      const session = /Session (s[0-9a-f]{6}) is /.exec(page)?.[1];
+      assert.ok(session, page);
+      send({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: {
+          name: "act",
+          arguments: {
+            session,
+            actions: [{ kind: "click", ref: refOf(page, "Submit application") }],
+          },
+        },
+      });
+      await waitFor(3);
+      await delay(300);
+      assert.equal(pending, "", `unterminated stdout: ${pending}`);
+      for (const line of stdout) {
+        if (line.trim() === "") continue;
+        const parsed = JSON.parse(line) as { jsonrpc?: string };
+        assert.equal(parsed.jsonrpc, "2.0", line);
+      }
+    } finally {
+      child.kill("SIGTERM");
+      await delay(100);
+      child.kill("SIGKILL");
+    }
+  },
+);
+
+test(
+  "Calls continue to work after the daemon restarts, and lost sessions are reported clearly",
+  { timeout: 60_000 },
+  async () => {
+    const mcp = await startClient(liveEnv());
+    try {
+      const opened = await mcp.client.callTool({
+        name: "open",
+        arguments: { url: fixtures.url("job-form"), mode: "act" },
+      });
+      const page = textOf(opened);
+      const session = /Session (s[0-9a-f]{6}) is /.exec(page)?.[1];
+      assert.ok(session, page);
+      const probe = new DaemonClient({ dir: runtime, start: false });
+      await probe.ready();
+      const pid = probe.daemonPid;
+      await probe.close();
+      process.kill(pid, "SIGTERM");
+      for (let i = 0; i < 50; i += 1) {
+        try {
+          process.kill(pid, 0);
+          await delay(50);
+        } catch {
+          break;
+        }
+      }
+      const listed = await mcp.client.callTool({ name: "sessions", arguments: {} });
+      assert.equal(isError(listed), false, textOf(listed));
+      const lost = await mcp.client.callTool({
+        name: "look",
+        arguments: { session },
+      });
+      assert.equal(isError(lost), true);
+      assert.match(textOf(lost), /not open|restart|Open the page again/i);
+    } finally {
+      await mcp.close();
+    }
+  },
+);
+
+test("a dropped write is not retried, and a dropped read reconnects", { timeout: 30_000 }, async () => {
+  const dir = await privateDir("nibble-mcp-drop-");
+  const daemon = await DroppingDaemon.start(dir);
+  const mcp = await startClient({ ...process.env, NIBBLE_RUNTIME_DIR: dir });
+  try {
+    daemon.dropOn = { ns: "agent", op: "act" };
+    const write = await mcp.client.callTool({
+      name: "act",
+      arguments: { session: "sabc123", actions: [{ kind: "click", ref: "e1" }] },
+    });
+    assert.equal(isError(write), true);
+    assert.match(textOf(write), /not retried|interrupted|restart/i);
+    assert.equal(daemon.calls.filter((call) => call.op === "act").length, 1);
+
+    daemon.dropOn = { ns: "agent", op: "sessions" };
+    const read = await mcp.client.callTool({ name: "sessions", arguments: {} });
+    assert.equal(isError(read), false, textOf(read));
+    assert.match(textOf(read), /sabc123/);
+    assert.ok(daemon.calls.filter((call) => call.op === "sessions").length >= 2);
+  } finally {
+    await mcp.close();
+    await daemon.close();
+  }
+});
+
+test("failures are tool errors that state the next step", { timeout: 30_000 }, async () => {
+  const mcp = await startClient(liveEnv());
+  try {
+    const failed = await mcp.client.callTool({
+      name: "look",
+      arguments: { session: "sffffff" },
+    });
+    assert.equal(isError(failed), true);
+    assert.match(textOf(failed), /Open the page again|try again|Look/i);
+  } finally {
+    await mcp.close();
+  }
+});
