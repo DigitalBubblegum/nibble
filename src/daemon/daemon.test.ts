@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, stat, utimes, writeFile } from "node:fs/promises";
-import { createConnection, createServer, type Socket } from "node:net";
+import { createConnection, createServer, Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -123,6 +124,22 @@ async function raw(
   };
 }
 
+/** Rejects, after running `giveUp`, when the promise has not settled in time. */
+async function within<T>(promise: Promise<T>, ms: number, giveUp: () => void): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      giveUp();
+      reject(new Error(`No answer within ${String(ms)} ms.`));
+    }, ms);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function inProcess(): Promise<{ dir: string; service: FakeService; stop: () => Promise<void> }> {
   const dir = await tempDir();
   const service = new FakeService();
@@ -228,14 +245,15 @@ test("malformed and oversized messages are refused without a crash", { timeout: 
     assert.match(JSON.stringify(await connection.send(request("agent", "sessions", {}))), /"ok":true/);
 
     const big = await raw(daemon.dir);
-    const reply = await big.send("x".repeat(1024 * 1024 + 10));
+    // Without the limit the daemon would wait for a newline forever, so fail fast instead of hanging.
+    const reply = await within(big.send("x".repeat(1024 * 1024 + 10)), 3_000, () => big.socket.destroy());
     assert.deepEqual(reply, {
       id: null,
       ok: false,
       code: "too-large",
       error: "Message too large: the limit is 1 MB.",
     });
-    await big.closed;
+    await within(big.closed, 3_000, () => big.socket.destroy());
 
     // The daemon carries on serving.
     const after = new DaemonClient({ dir: daemon.dir, start: false });
@@ -522,3 +540,150 @@ test("when a connection closes, only its own calls fail", { timeout: 30_000 }, a
     await daemon.stop();
   }
 });
+
+/** Runs `onSocket` for each client socket this process creates while `body` runs. */
+async function watchingClientSockets<T>(
+  onSocket: (socket: Socket) => void,
+  body: () => Promise<T>,
+): Promise<T> {
+  const listener = (message: unknown): void => {
+    if (typeof message === "object" && message !== null && "socket" in message) {
+      const { socket } = message;
+      if (socket instanceof Socket) onSocket(socket);
+    }
+  };
+  subscribe("net.client.socket", listener);
+  try {
+    return await body();
+  } finally {
+    unsubscribe("net.client.socket", listener);
+  }
+}
+
+/** A stand-in daemon that answers hello with the given version, records requests and lets the test answer them. */
+async function fakeDaemon(
+  dir: string,
+  helloVersion: (connection: number) => string,
+): Promise<{
+  connections: () => number;
+  requests: { connection: number; op: string; reply: (result: unknown) => void }[];
+  close: () => Promise<void>;
+}> {
+  const requests: { connection: number; op: string; reply: (result: unknown) => void }[] = [];
+  const sockets: Socket[] = [];
+  const server = createServer((socket) => {
+    sockets.push(socket);
+    const connection = sockets.length;
+    let buffered = "";
+    socket.setEncoding("utf8");
+    socket.on("error", () => undefined);
+    socket.on("data", (chunk: string) => {
+      buffered += chunk;
+      for (let end = buffered.indexOf("\n"); end !== -1; end = buffered.indexOf("\n")) {
+        const parsed = JSON.parse(buffered.slice(0, end)) as { id: number; op: string };
+        buffered = buffered.slice(end + 1);
+        const reply = (result: unknown): void => {
+          socket.write(`${JSON.stringify({ id: parsed.id, ok: true, result })}\n`);
+        };
+        if (parsed.op === "hello") reply({ version: helloVersion(connection), pid: 4242 });
+        else requests.push({ connection, op: parsed.op, reply });
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(socketPath(dir), resolve));
+  return {
+    connections: () => sockets.length,
+    requests,
+    close: async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+test(
+  "in one client, an old connection that closes late does not fail a call waiting on the new one",
+  { timeout: 30_000 },
+  async () => {
+    const dir = await tempDir();
+    // The first connection gets a version the client refuses, so it drops it and the next call connects again.
+    const daemon = await fakeDaemon(dir, (connection) => (connection === 1 ? "0" : PROTOCOL_VERSION));
+    const client = new DaemonClient({ dir, start: false });
+    let releaseOldClose: (() => void) | undefined;
+    try {
+      await watchingClientSockets(
+        (socket) => {
+          if (releaseOldClose !== undefined) return;
+          releaseOldClose = () => undefined;
+          // Hold the first connection's close event, so it arrives after the second connection is in use.
+          const emit = socket.emit.bind(socket);
+          socket.emit = (event: string | symbol, ...args: unknown[]): boolean => {
+            if (event !== "close") return emit(event, ...args);
+            releaseOldClose = () => emit(event, ...args);
+            return true;
+          };
+        },
+        async () => {
+          await assert.rejects(client.agent.sessions(), /uses protocol 0/);
+          const waiting = client.agent.sessions();
+          for (let tries = 0; tries < 200 && daemon.requests.length === 0; tries += 1) await delay(10);
+          assert.deepEqual(
+            daemon.requests.map((item) => [item.connection, item.op]),
+            [[2, "sessions"]],
+          );
+          // The old connection's close arrives now, while the call on the new one waits.
+          releaseOldClose?.();
+          daemon.requests[0]?.reply([{ session: "s000001", status: "ready" }]);
+          assert.deepEqual(await waiting, [{ session: "s000001", status: "ready" }]);
+          // The client keeps using the new connection.
+          const next = client.agent.sessions();
+          for (let tries = 0; tries < 200 && daemon.requests.length === 1; tries += 1) await delay(10);
+          daemon.requests[1]?.reply([]);
+          assert.deepEqual(await next, []);
+          assert.equal(daemon.requests[1]?.connection, 2);
+          assert.equal(daemon.connections(), 2);
+        },
+      );
+    } finally {
+      await client.close();
+      await daemon.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "a client checks the directory again once connected, and refuses one opened to others meanwhile",
+  { timeout: 30_000 },
+  async () => {
+    const dir = await tempDir();
+    const received: string[] = [];
+    const impostor = createServer((socket) => {
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk: string) => received.push(chunk));
+    });
+    await new Promise<void>((resolve) => impostor.listen(socketPath(dir), resolve));
+    const client = new DaemonClient({ dir, start: false });
+    try {
+      // The directory is private when the client first looks, and opened to others as the client connects.
+      await watchingClientSockets(
+        () => {
+          chmodSync(dir, 0o777);
+        },
+        () =>
+          assert.rejects(
+            client.agent.act({
+              session: "s000001",
+              actions: [{ kind: "fill", ref: "e1", value: "SECRET-VALUE" }],
+            }),
+            /can be reached by other users/,
+          ),
+      );
+      assert.deepEqual(received, []);
+    } finally {
+      await client.close();
+      await new Promise((resolve) => impostor.close(resolve));
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);

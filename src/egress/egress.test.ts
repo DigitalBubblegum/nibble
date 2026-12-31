@@ -678,6 +678,16 @@ test("a denyDomains entry ending in a dot and soft hyphen still blocks bücher.d
   await assertDeniedOnAllPaths("bücher.de.\u00ad");
 });
 
+test("a denyDomains entry ending in repeated dots is rejected like the policy loader", async () => {
+  await assertDenyEntryRejected("Example.COM..");
+  await assertDenyEntryRejected("example.com...");
+  await assertDenyEntryRejected("bücher.de.。");
+  await assert.rejects(
+    startEgress({ denyDomains: ["Example.COM.."], allowPrivateHosts: [] }),
+    /^Error: Invalid denyDomains entry\. Use a valid domain name and start egress again\.$/,
+  );
+});
+
 test("a denyDomains entry that is only an ideographic full stop is rejected", async () => {
   await assertDenyEntryRejected("。");
 });
