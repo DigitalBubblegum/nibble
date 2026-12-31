@@ -16,6 +16,7 @@ Combine the modules into one set of operations, shared by the CLI and MCP server
 - After each page change, call `detect`. If blocked, park the session, start the alarm and return at once, so the agent can work on something else.
 - An `ask` verdict holds that action, alerts the owner and returns `needs-approval`. The session accepts no other actions until it is decided. Before running an approved action, capture again. If its target or the form's values changed, ask again.
 - Consecutive actions in one `act` call that need approval are held together and shown as one list. An irreversible action is always held separately. This keeps the `everything` level usable.
+- On a take-over, pass only the remembered steps from the blocked page's site (scheme, host and port), so typed values never reach another site. The contract does not record each step's site, so the engine keeps it alongside the steps. Owner decision, 30 December 2026; a later contract change may move it into `PerformedStep`.
 - After a handoff, `resume` captures the visible page and continues there.
 - During a replay, `run` waits while a step needs approval. `replay` returns `needs-approval` at once, the replay continues in the background after the decision, and `decide` returns its outcome. Denying stops the replay.
 - `finish` with success saves a recipe if there were actions and no human takeover. It then closes the session and discards values.
@@ -41,3 +42,4 @@ Combine the modules into one set of operations, shared by the CLI and MCP server
 - Ten clients starting together share one daemon.
 - Malformed and oversized messages are refused without a crash.
 - No marker value appears in the log, recipe or any error.
+- A take-over never receives steps from a site other than the blocked page's.
