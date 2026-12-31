@@ -213,7 +213,7 @@ export type ParamValue = string | string[] | boolean;
 
 export type RecipeStep =
   | { kind: "goto"; url: string }
-  | { kind: "click"; target: ElementKey }
+  | { kind: "click"; target: ElementKey; param?: string }
   | { kind: "press"; target: ElementKey; key: string }
   | { kind: "fill" | "select" | "check" | "upload"; target: ElementKey; param: string };
 

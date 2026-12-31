@@ -1,10 +1,11 @@
 import { basename } from "node:path";
 import type { ElementKey, PerformedStep, Recipe, RecipeStep } from "../contracts.ts";
+import { RecipeChoices } from "./choices.ts";
 import { isNamedKey } from "./keys.ts";
 import { RecipeNames } from "./names.ts";
 import { RecipeUrls } from "./urls.ts";
 
-/** Roles whose label is the chosen value, so a click on one would store the choice. */
+/** Roles whose label is the chosen value, so a press on one would store the choice. */
 const CHOICE_ROLES = new Set([
   "option",
   "radio",
@@ -46,6 +47,7 @@ const MIN_VALUE_LENGTH = 3;
 export class Recorder {
   private readonly names = new RecipeNames();
   private readonly urls = new RecipeUrls();
+  private readonly choices = new RecipeChoices();
 
   record(name: string, startUrl: string, steps: PerformedStep[]): Recipe {
     this.names.assertRecipeName(name);
@@ -117,12 +119,21 @@ export class Recorder {
           `Save failed at step ${number}: moving through this ${target.role} with keys would store the choice in the recipe. Set the field with select or fill and record again.`,
         );
       }
-      if ((action.kind === "click" || action.kind === "press") && CHOICE_ROLES.has(target.role)) {
+      if (action.kind === "press" && CHOICE_ROLES.has(target.role)) {
+        throw new Error(
+          `Save failed at step ${number}: pressing a key on this ${target.role} would store the choice in the recipe. Set the field with select or check and record again.`,
+        );
+      }
+      if (action.kind === "click" && CHOICE_ROLES.has(target.role) && !this.choices.isAnswer(target.role)) {
         throw new Error(
           `Save failed at step ${number}: clicking this ${target.role} would store the choice in the recipe. Set the field with select or check and record again.`,
         );
       }
-      if (holdsValue([target.label, target.group ?? "", ...target.frames])) {
+      const named =
+        this.choices.isAnswer(target.role) && action.kind === "click"
+          ? [target.group ?? "", ...target.frames]
+          : [target.label, target.group ?? "", ...target.frames];
+      if (holdsValue(named)) {
         throw new Error(
           `Save failed at step ${number}: the target's name contains a value entered in this run, so the recipe would store it. Record again without that step.`,
         );
@@ -210,7 +221,11 @@ export class Recorder {
       return { kind: "goto", url: this.urls.stripQuery(action.url) };
     }
     const target = this.requireTarget(step);
-    if (action.kind === "click") return { kind: "click", target };
+    if (action.kind === "click") {
+      if (!this.choices.isAnswer(target.role)) return { kind: "click", target };
+      const param = this.choices.addParam(target, params, taken);
+      return { kind: "click", target: this.choices.blank(target), param };
+    }
     if (action.kind === "press") return { kind: "press", target, key: action.key };
     const param = this.names.uniqueParam(this.names.paramFromLabel(target.label), taken);
     taken.add(param);

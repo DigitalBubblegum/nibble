@@ -83,7 +83,20 @@ export class Replay {
       return `Bad parameters. Expected: ${expected.join(", ") || "(none)"}.`;
     }
     for (const step of recipe.steps) {
-      if (step.kind !== "fill" && step.kind !== "select" && step.kind !== "check" && step.kind !== "upload") {
+      if (
+        step.kind !== "fill" &&
+        step.kind !== "select" &&
+        step.kind !== "check" &&
+        step.kind !== "upload" &&
+        !(step.kind === "click" && step.param !== undefined)
+      ) {
+        continue;
+      }
+      if (step.kind === "click") {
+        const value = params[step.param ?? ""];
+        if (typeof value !== "string") {
+          return `Bad parameters. Expected: ${expected.join(", ")}. ${step.param ?? "choice"} must be a string.`;
+        }
         continue;
       }
       const value = params[step.param];
@@ -119,8 +132,13 @@ export class Replay {
     state: PageState,
   ): Action {
     if (step.kind === "goto") return { kind: "goto", url: step.url };
+    if (step.kind === "click") {
+      if (step.param === undefined) return { kind: "click", ref: this.match(step.target, state) };
+      const value = params[step.param];
+      if (typeof value !== "string") throw new StepError(`parameter ${step.param} must be a string`);
+      return { kind: "click", ref: this.match({ ...step.target, label: value }, state) };
+    }
     const ref = this.match(step.target, state);
-    if (step.kind === "click") return { kind: "click", ref };
     if (step.kind === "press") return { kind: "press", ref, key: step.key };
     const value = params[step.param];
     if (step.kind === "fill") {

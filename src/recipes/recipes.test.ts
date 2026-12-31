@@ -542,19 +542,21 @@ test("the loader refuses a press step with a typed character key", async () => {
   await assert.rejects(recipes.load("typed"));
 });
 
-test("save fails when a click chooses an option and no marker is stored", async () => {
+test("save records a click that chooses an option without storing the marker", async () => {
   const { dir, recipes } = await tempRecipes();
   const steps: PerformedStep[] = [
     { action: { kind: "click", ref: "e1" }, target: key("button", "Preferred shift") },
     { action: { kind: "click", ref: "e2" }, target: key("option", MARK_SELECT) },
   ];
-  await assert.rejects(recipes.save("choice", START, steps), (error: unknown) => {
-    assert.ok(error instanceof Error);
-    assert.match(error.message, /step 2/);
-    assert.ok(!error.message.includes(MARK_SELECT));
-    return true;
-  });
-  assert.deepEqual(await readdir(dir), []);
+  const saved = await recipes.save("choice", START, steps);
+  const body = await readFile(join(dir, `${saved.name}.json`), "utf8");
+  assert.equal(body.includes(MARK_SELECT), false);
+  const first = saved.steps[0];
+  const choice = saved.steps[1];
+  assert.ok(first !== undefined && first.kind === "click");
+  assert.equal(first.param, undefined);
+  assert.ok(choice !== undefined && choice.kind === "click");
+  assert.equal(typeof choice.param, "string");
 });
 
 test("save fails when a target's name contains a value entered in the same run", async () => {
@@ -721,4 +723,191 @@ test("an accented value next to an invalid escape in an address is caught", asyn
     recipes.save("accent", "https://jobs.example.test/u/%ff%5Aqx%C3%A9/apply", steps.slice(0, 1)),
   );
   assert.deepEqual(await readdir(dir), []);
+});
+
+const MARK_RADIO = "MARKER_RADIO_7f3a9c";
+const MARK_CHECK = "MARKER_CHECK_7f3a9c";
+const MARK_SELECT_OPTION = "MARKER_SELECT_OPT_7f3a9c";
+const MARK_LIST_OPTION = "MARKER_LIST_OPT_7f3a9c";
+const MARK_COMBO_OPTION = "MARKER_COMBO_OPT_7f3a9c";
+
+async function assertChoiceClickIsAskedAgain(
+  recipes: ReturnType<typeof createRecipes>,
+  dir: string,
+  name: string,
+  recorded: ElementKey,
+  replayLabel: string,
+  marker: string,
+): Promise<void> {
+  const saved = await recipes.save(name, START, [{ action: { kind: "click", ref: "e1" }, target: recorded }]);
+  const body = await readFile(join(dir, `${saved.name}.json`), "utf8");
+  assert.equal(body.includes(marker), false, marker);
+  assert.equal(JSON.stringify(saved).includes(marker), false, marker);
+  const names = Object.keys(saved.params);
+  assert.equal(names.length, 1);
+  const param = names[0];
+  assert.ok(param !== undefined);
+  const click = saved.steps[0];
+  assert.ok(click !== undefined && click.kind === "click");
+  assert.equal(click.param, param);
+  assert.equal(click.target.label.includes(marker), false);
+
+  const asked = await recipes.replay(
+    saved,
+    {},
+    () => page(START, [element("r1", { ...recorded, label: replayLabel })]),
+    () => Promise.resolve(),
+  );
+  assert.equal(asked.ok, false);
+  assert.ok(!asked.ok);
+  assert.equal(asked.step, 0);
+  assert.match(asked.reason, /parameter|Expected/i);
+  assert.equal(asked.reason.includes(marker), false);
+
+  const sent: Action[] = [];
+  const replayed = await recipes.replay(
+    saved,
+    { [param]: replayLabel },
+    () => page(START, [element("r1", { ...recorded, label: replayLabel })]),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.deepEqual(replayed, { ok: true });
+  assert.deepEqual(sent, [{ kind: "click", ref: "r1" }]);
+}
+
+test("a radio click is recorded without the chosen label and replay asks for the value", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await assertChoiceClickIsAskedAgain(
+    recipes,
+    dir,
+    "radio-choice",
+    key("radio", MARK_RADIO, 0, "Visa sponsorship"),
+    "No",
+    MARK_RADIO,
+  );
+});
+
+test("a checkbox click is recorded without the chosen label and replay asks for the value", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await assertChoiceClickIsAskedAgain(
+    recipes,
+    dir,
+    "checkbox-choice",
+    key("checkbox", MARK_CHECK, 0, "Work arrangement"),
+    "Remote",
+    MARK_CHECK,
+  );
+});
+
+test("a select option click is recorded without the chosen label and replay asks for the value", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await assertChoiceClickIsAskedAgain(
+    recipes,
+    dir,
+    "select-choice",
+    key("option", MARK_SELECT_OPTION, 0, "Province"),
+    "Ontario",
+    MARK_SELECT_OPTION,
+  );
+});
+
+test("a listbox option click is recorded without the chosen label and replay asks for the value", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await assertChoiceClickIsAskedAgain(
+    recipes,
+    dir,
+    "listbox-choice",
+    key("option", MARK_LIST_OPTION, 0, "Colours"),
+    "Green",
+    MARK_LIST_OPTION,
+  );
+});
+
+test("a combobox option click is recorded without the chosen label and replay asks for the value", async () => {
+  const { dir, recipes } = await tempRecipes();
+  await assertChoiceClickIsAskedAgain(
+    recipes,
+    dir,
+    "combobox-choice",
+    key("option", MARK_COMBO_OPTION, 0, "Country"),
+    "Canada",
+    MARK_COMBO_OPTION,
+  );
+});
+
+test("a plain button click is still recorded as before", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const button = key("button", "Submit application");
+  const saved = await recipes.save("button-click", START, [
+    { action: { kind: "click", ref: "e1" }, target: button },
+  ]);
+  assert.deepEqual(Object.keys(saved.params), []);
+  assert.deepEqual(saved.steps, [{ kind: "click", target: button }]);
+  const body = await readFile(join(dir, `${saved.name}.json`), "utf8");
+  assert.equal(body.includes("Submit application"), true);
+  const sent: Action[] = [];
+  const result = await recipes.replay(
+    saved,
+    {},
+    () => page(START, [element("r1", button)]),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(sent, [{ kind: "click", ref: "r1" }]);
+});
+
+test("an older recipe file that stored a chosen click loads with that choice as a parameter", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const stored = MARK_SELECT;
+  await writeFile(
+    join(dir, "legacy-choice.json"),
+    JSON.stringify({
+      version: 1,
+      name: "legacy-choice",
+      startUrl: START,
+      params: {},
+      steps: [{ kind: "click", target: key("option", stored, 0, "Country") }],
+    }),
+    "utf8",
+  );
+  const loaded = await recipes.load("legacy-choice");
+  assert.equal(JSON.stringify(loaded).includes(stored), false);
+  const names = Object.keys(loaded.params);
+  assert.equal(names.length, 1);
+  const param = names[0];
+  assert.ok(param !== undefined);
+  const click = loaded.steps[0];
+  assert.ok(click !== undefined && click.kind === "click");
+  assert.equal(click.param, param);
+  assert.equal(click.target.label.includes(stored), false);
+
+  const asked = await recipes.replay(
+    loaded,
+    {},
+    () => page(START, [element("r1", key("option", "Canada", 0, "Country"))]),
+    () => Promise.resolve(),
+  );
+  assert.equal(asked.ok, false);
+  assert.ok(!asked.ok);
+  assert.equal(asked.step, 0);
+  assert.match(asked.reason, /parameter|Expected/i);
+
+  const sent: Action[] = [];
+  const replayed = await recipes.replay(
+    loaded,
+    { [param]: "Canada" },
+    () => page(START, [element("r1", key("option", "Canada", 0, "Country"))]),
+    (action) => {
+      sent.push(action);
+      return Promise.resolve();
+    },
+  );
+  assert.deepEqual(replayed, { ok: true });
+  assert.deepEqual(sent, [{ kind: "click", ref: "r1" }]);
 });
