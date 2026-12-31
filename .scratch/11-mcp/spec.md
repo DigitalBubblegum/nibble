@@ -1,7 +1,7 @@
 # 11 MCP server
 
 **Needs:** 09
-**Owns:** `src/mcp/`, and the one `nibble mcp` entry file in `src/cli/`
+**Owns:** `src/mcp/`
 
 ## Goal
 
