@@ -1,6 +1,6 @@
 # Setting up Nibble
 
-This guide covers installing Nibble on your own computer and connecting it to an AI coding app: Claude Code, Codex or Grok Build. It describes what is on `main` today. Nibble is in early development, so read [What is not built yet](#what-is-not-built-yet) before relying on it.
+This guide covers installing Nibble on your own computer and connecting it to an AI coding app: Claude Code, Codex or Grok Build. It describes what is on `main` today. Nibble is in early development, so read [What is not built or tested yet](#what-is-not-built-or-tested-yet) before relying on it.
 
 Nibble runs locally. Your AI app starts it as an MCP server with the command `nibble mcp`, and talks to it over standard input and output. A web-only chat app that can reach only servers on the internet cannot use it.
 
@@ -20,9 +20,9 @@ npx playwright install chromium
 npm run build
 ```
 
-Nibble runs its own headless Chromium, so the `playwright install` step is required. Without it, opening any page fails with "Could not start Chromium. Run `npx playwright install chromium` and try again."
+Nibble runs its own headless Chromium, so the `playwright install` step is required. Without it, every page opened in `act` mode fails with "Could not start Chromium. Run `npx playwright install chromium` and try again." So does a page opened in `read` mode with a login profile, or one Nibble cannot read without a browser.
 
-`npm run build` writes the program to `dist/`. Run it again after each `git pull`.
+`npm run build` writes the program to `dist/`. Run it again after each `git pull`, then restart the daemon (see [How it runs](#how-it-runs)) so the new code is used.
 
 ## 2. Put the `nibble` command on your path
 
@@ -71,7 +71,7 @@ Everything after `--` is the server command. Leave out `--scope user` to add it 
 }
 ```
 
-Check it with `claude mcp list` in a terminal, or `/mcp` inside a session, which should show `nibble` as connected. Claude Code names the tools `mcp__nibble__open`, `mcp__nibble__act` and so on. To remove it: `claude mcp remove nibble --scope user`.
+With `--scope project`, Claude Code asks you to approve the server the first time you start a session in that project; until then `/mcp` shows it as pending approval. Check it with `claude mcp list` in a terminal, or `/mcp` inside a session, which should show `nibble` as connected. Claude Code names the tools `mcp__nibble__open`, `mcp__nibble__act` and so on. To remove it: `claude mcp remove nibble --scope user`.
 
 Source: [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp).
 
@@ -91,7 +91,7 @@ args = ["mcp"]
 
 Check it with `codex mcp list` in a terminal, or `/mcp` inside Codex.
 
-Source: [Codex MCP documentation](https://developers.openai.com/codex/mcp).
+Source: [Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
 
 ### Grok Build
 
@@ -126,12 +126,12 @@ waiting for the owner, leave it and carry on with other work.
 | App | Instructions file | Turning a built-in tool off (optional) |
 | --- | --- | --- |
 | Claude Code | `CLAUDE.md` in the project, or `~/.claude/CLAUDE.md` for all projects | Add `"deny": ["WebFetch"]` under `permissions` in `~/.claude/settings.json` or the project's `.claude/settings.json`. This removes the fetch tool. |
-| Codex | `AGENTS.md` in the project, or `~/.codex/AGENTS.md` for all projects | Codex's built-in web tool is search. `web_search = "disabled"` in `config.toml` turns it off. |
-| Grok Build | `AGENTS.md` in the project (Grok also reads `CLAUDE.md`) | Grok's web fetch tool is off by default; `web_fetch = false` under `[features]` in `~/.grok/config.toml` keeps it off. |
+| Codex (the `codex` terminal app) | `AGENTS.md` in the project, or `~/.codex/AGENTS.md` for all projects | The terminal app's built-in web tool is search. `web_search = "disabled"` in `config.toml` turns it off. The Codex desktop app also has a built-in browser, which this guide does not cover. |
+| Grok Build | `AGENTS.md` in the project (Grok also reads `CLAUDE.md`) | Grok's web fetch tool is off by default; `web_fetch = false` under `[features]` in `~/.grok/config.toml` keeps it off. Its documentation gives no setting to turn off its web search tool. |
 
 Nibble does not search the web. It opens pages you or the agent already have the address of. If you turn off an app's search tool, the agent loses search.
 
-Sources: [Claude Code permissions](https://code.claude.com/docs/en/permissions), [Codex config basics](https://developers.openai.com/codex/config-basic), [Codex AGENTS.md](https://developers.openai.com/codex/guides/agents-md), [Grok Build project rules](https://docs.grok.com/build/features/project-rules), [Grok Build settings](https://docs.grok.com/build/settings/reference.md).
+Sources: [Claude Code permissions](https://code.claude.com/docs/en/permissions), [Codex config basics](https://learn.chatgpt.com/docs/config-file/config-basic), [Codex AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md), [Grok Build project rules](https://docs.grok.com/build/features/project-rules), [Grok Build settings](https://docs.grok.com/build/settings/reference.md).
 
 ## What the agent can do
 
@@ -165,7 +165,9 @@ You, the owner, control what agents may do in `~/.config/nibble/security.json`. 
 }
 ```
 
-With `final`, typing, choosing and ordinary clicks run straight away, and anything that looks like submitting, paying, sending or deleting waits for your approval. Filling a password field is refused at every approval level. Pages on private network addresses are refused unless listed in `allowPrivateHosts`, and uploads are refused unless the file is inside one of `uploadRoots`. A mistake in the file stops Nibble with a message, rather than falling back to the defaults. The full rules are in [`.scratch/02-policy/spec.md`](../.scratch/02-policy/spec.md).
+With `final`, typing, choosing and ordinary clicks run straight away, and anything that looks like submitting, paying, sending or deleting waits for your approval. Filling a password field is refused at every approval level, and the file cannot change that. Pages on private network addresses are refused unless their exact `host:port` is listed in `allowPrivateHosts`, and uploads are refused unless the file is inside one of `uploadRoots`. If the file has a mistake, every `open`, `act` and `replay` fails with a message that names the problem; Nibble never falls back to the defaults.
+
+Nibble reads this file once, the first time it needs the rules. After you edit it, restart the daemon (see [How it runs](#how-it-runs)) for the change to apply. The full rules are in [`.scratch/02-policy/spec.md`](../.scratch/02-policy/spec.md).
 
 Nibble keeps its other files here:
 
@@ -177,10 +179,19 @@ Nibble keeps its other files here:
 
 ## How it runs
 
-`nibble mcp` starts a background Nibble process (the daemon) the first time it is needed, and every app you connect shares that one daemon. The daemon exits by itself after 30 minutes with no open sessions and no activity. If it restarts in the middle of a call, the agent is told that the action was not retried and to check `sessions`.
+`nibble mcp` starts a background Nibble process (the daemon) the first time it is needed, and every app you connect as the same user shares that one daemon. (Its socket is in `$XDG_RUNTIME_DIR/nibble` when that folder is private to you, otherwise in `~/.local/state/nibble/run`, so apps started with a different `XDG_RUNTIME_DIR` get a daemon of their own.) The daemon exits by itself after 30 minutes with no open sessions and no activity.
 
-## What is not built yet
+To restart it sooner, for example after editing `security.json` or rebuilding, stop it and let the next call start a new one. There is no `nibble stop` command on `main` yet, so end the process instead:
+
+```bash
+pkill -f 'dist/daemon/main.js'
+```
+
+This closes any open sessions. If the daemon restarts in the middle of `open`, `act`, `finish` or `replay`, the agent is told that the action was not retried and to check `sessions`. `look`, `sessions` and `recipes` reconnect and try again by themselves.
+
+## What is not built or tested yet
 
 - **Owner commands.** Approving, denying, taking over a blocked page and saving logins are done from the terminal with `nibble approve`, `nibble deny`, `nibble takeover`, `nibble login` and the other commands in the CLI. The CLI is still in review ([#37](https://github.com/DigitalBubblegum/nibble/pull/37)). Today the only command on `main` is `nibble mcp`, so an action that waits for your approval cannot be approved yet, and there is no way yet to save a login profile.
 - **A shell route for agents.** Apps that cannot use MCP servers will be able to use `nibble open`, `nibble act` and the other agent commands once the CLI lands.
+- **Codex and Grok Build steps.** The Claude Code steps and the `nibble mcp` server itself were tested. The Codex and Grok Build steps follow those apps' current documentation but have not yet been run with the apps themselves.
 - **Measured results.** The token savings Nibble aims for have not been measured yet.
