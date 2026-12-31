@@ -1011,3 +1011,31 @@ test(
     }
   },
 );
+
+test(
+  "an unknown tool name is capped in the error, and a normal unknown name is echoed unchanged",
+  { timeout: 30_000 },
+  async () => {
+    const mcp = await startClient(liveEnv());
+    try {
+      const normal = await mcp.client.callTool({ name: "not-a-tool", arguments: {} });
+      assert.equal(isError(normal), true);
+      assert.match(textOf(normal), /Unknown tool not-a-tool/);
+      assert.match(textOf(normal), /open, act, look, finish, replay, sessions or recipes/);
+
+      const huge = `x${"y".repeat(1_200_000)}`;
+      const capped = await mcp.client.callTool({ name: huge, arguments: {} });
+      const text = textOf(capped);
+      assert.equal(isError(capped), true);
+      assert.ok(text.length < 500, `error was ${String(text.length)} characters`);
+      assert.match(text, /unknown/i);
+      assert.match(text, /open, act, look, finish, replay, sessions or recipes/);
+      assert.equal(text.includes(huge), false);
+      assert.equal(text.includes("y".repeat(65)), false);
+      assert.match(text, /Unknown tool xyyy/);
+      assert.match(text, /…/);
+    } finally {
+      await mcp.close();
+    }
+  },
+);

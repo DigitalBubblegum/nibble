@@ -79,7 +79,7 @@ export class NibbleMcp {
       if (Tools.isOwner(tool)) return NibbleMcp.error(OWNER_ONLY);
       if (!Tools.isAgent(tool)) {
         return NibbleMcp.error(
-          `Unknown tool ${tool}. Use open, act, look, finish, replay, sessions or recipes.`,
+          `Unknown tool ${NibbleMcp.shownTool(tool)}. Use open, act, look, finish, replay, sessions or recipes.`,
         );
       }
       return this.#call(tool, request.params.arguments ?? {});
@@ -122,6 +122,13 @@ export class NibbleMcp {
   static sessions(list: Pick<Result, "session" | "status">[]): string {
     if (list.length === 0) return "No sessions are open. Open a page to start.";
     return list.map((item) => `session ${item.session} · ${item.status}`).join("\n");
+  }
+
+  /** Caps an unknown tool name so a huge name cannot fill the error reply. */
+  static shownTool(name: string): string {
+    const cleaned = name.replace(/\p{Cc}/gu, "");
+    if (cleaned.length <= 64) return cleaned;
+    return `${cleaned.slice(0, 64)}…`;
   }
 
   static recipes(list: Pick<Recipe, "name" | "startUrl" | "params">[]): string {
