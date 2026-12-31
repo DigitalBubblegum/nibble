@@ -1,17 +1,24 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type {
   Action,
+  BrowserPool,
+  BrowserSession,
   ElementKey,
   PageElement,
   PageState,
   ParamValue,
   PerformedStep,
   Recipe,
+  Verdict,
 } from "../contracts.ts";
+import { startBrowser } from "../browser/index.ts";
+import { startEgress } from "../egress/index.ts";
 import { createRecipes } from "./index.ts";
 
 const START = "https://jobs.example.test/apply";
@@ -1062,4 +1069,169 @@ test("replay clicks both answers when Submit follows two radio questions", async
     { kind: "click", ref: "r2" },
     { kind: "click", ref: "r3" },
   ]);
+});
+
+const RADIO_A = "A";
+const RADIO_B = "B";
+
+function radioForm(body: string): string {
+  return `<!doctype html><html><body><form>${body}<button type="submit">Submit</button></form></body></html>`;
+}
+
+function allowLocal(url: string): Verdict {
+  const parsed = new URL(url);
+  if (parsed.hostname === "127.0.0.1") {
+    return { effect: "allow", class: "navigate", reason: "Test rules allow this URL." };
+  }
+  return { effect: "deny", class: "navigate", reason: "Test rules deny this URL." };
+}
+
+async function serveHtml(
+  html: string,
+): Promise<{ origin: string; host: string; close: () => Promise<void> }> {
+  const server: Server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(html);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address() as AddressInfo;
+  const host = `127.0.0.1:${String(address.port)}`;
+  return {
+    origin: `http://${host}`,
+    host,
+    close: () =>
+      new Promise((resolve, reject) => {
+        server.close((error) => {
+          if (error) reject(error);
+          else resolve();
+        });
+      }),
+  };
+}
+
+async function checkedRadios(session: BrowserSession): Promise<string[]> {
+  return session.page.evaluate(() =>
+    [...document.querySelectorAll('input[type="radio"]')]
+      .filter((input) => input instanceof HTMLInputElement && input.checked)
+      .map((input) => (input.parentElement?.textContent ?? "").replace(/\s+/g, " ").trim()),
+  );
+}
+
+async function withSnapshotRadioPage(
+  html: string,
+  run: (
+    session: BrowserSession,
+    recipes: ReturnType<typeof createRecipes>,
+    startUrl: string,
+  ) => Promise<void>,
+): Promise<void> {
+  const site = await serveHtml(html);
+  const egress = await startEgress({ denyDomains: [], allowPrivateHosts: [site.host] });
+  let pool: BrowserPool | undefined;
+  try {
+    pool = await startBrowser(egress, allowLocal);
+    const session = await pool.open({ url: site.origin });
+    const { recipes } = await tempRecipes();
+    await run(session, recipes, site.origin);
+    await session.close();
+  } finally {
+    await pool?.close();
+    await egress.close();
+    await site.close();
+  }
+}
+
+async function assertGroupedRadioReplay(html: string, groupLabel: string, recipeName: string): Promise<void> {
+  await withSnapshotRadioPage(html, async (session, recipes, startUrl) => {
+    const radio = session.state().elements.find((element) => element.key.role === "radio");
+    assert.ok(radio);
+    assert.equal(radio.key.label, groupLabel);
+    assert.deepEqual(radio.options, [RADIO_A, RADIO_B]);
+    assert.equal(
+      session
+        .state()
+        .elements.some((element) => element.key.label === RADIO_A || element.key.label === RADIO_B),
+      false,
+    );
+
+    const saved = await recipes.save(recipeName, startUrl, [
+      { action: { kind: "click", ref: radio.ref }, target: radio.key },
+    ]);
+    const names = Object.keys(saved.params);
+    assert.equal(names.length, 1);
+    const param = names[0];
+    assert.ok(param !== undefined);
+    const step = saved.steps[0];
+    assert.ok(step !== undefined && step.kind === "click");
+    assert.equal(step.target.label, "");
+
+    for (const answer of [RADIO_A, RADIO_B]) {
+      await session.perform({ kind: "goto", url: startUrl });
+      const sent: Action[] = [];
+      const result = await recipes.replay(
+        saved,
+        { [param]: answer },
+        () => session.state(),
+        async (action) => {
+          sent.push(action);
+          await session.perform(action);
+        },
+      );
+      assert.deepEqual(result, { ok: true });
+      assert.equal(sent.length, 1);
+      assert.deepEqual(await checkedRadios(session), [answer]);
+    }
+
+    for (const bad of ["unknown-option", groupLabel]) {
+      await session.perform({ kind: "goto", url: startUrl });
+      const before = await checkedRadios(session);
+      const sent: Action[] = [];
+      const result = await recipes.replay(
+        saved,
+        { [param]: bad },
+        () => session.state(),
+        async (action) => {
+          sent.push(action);
+          await session.perform(action);
+        },
+      );
+      assert.equal(result.ok, false);
+      assert.ok(!result.ok);
+      assert.equal(result.step, 1);
+      assert.match(result.reason, /option|match|answer/i);
+      assert.equal(result.reason.includes(bad), false);
+      assert.deepEqual(sent, []);
+      assert.deepEqual(await checkedRadios(session), before);
+    }
+  });
+}
+
+test("replay selects A or B on a fieldset radio group from a real snapshot", async () => {
+  await assertGroupedRadioReplay(
+    radioForm(`<fieldset><legend>Personal details</legend>
+      <label><input type="radio" name="reloc" value="a" /> A</label>
+      <label><input type="radio" name="reloc" value="b" /> B</label>
+    </fieldset>`),
+    "Personal details",
+    "fieldset-radio",
+  );
+});
+
+test("replay selects A or B when the radio name is the snapshot label", async () => {
+  await assertGroupedRadioReplay(
+    radioForm(`<label><input type="radio" name="reloc" value="a" /> A</label>
+      <label><input type="radio" name="reloc" value="b" /> B</label>`),
+    "reloc",
+    "named-radio",
+  );
+});
+
+test("replay selects A or B on a radiogroup from a real snapshot", async () => {
+  await assertGroupedRadioReplay(
+    radioForm(`<div role="radiogroup" aria-label="Personal details">
+      <label><input type="radio" name="reloc" value="a" /> A</label>
+      <label><input type="radio" name="reloc" value="b" /> B</label>
+    </div>`),
+    "Personal details",
+    "radiogroup-radio",
+  );
 });

@@ -7,6 +7,7 @@ import type {
   Recipe,
   ReplayResult,
 } from "../contracts.ts";
+import { RecipeChoices } from "./choices.ts";
 import { RecipeFile } from "./file.ts";
 import { Recorder } from "./recorder.ts";
 import { RecipeUrls } from "./urls.ts";
@@ -18,6 +19,7 @@ export class Replay {
   private readonly files = new RecipeFile();
   private readonly recorder = new Recorder();
   private readonly urls = new RecipeUrls();
+  private readonly choices = new RecipeChoices();
 
   async replay(
     recipe: Recipe,
@@ -136,6 +138,15 @@ export class Replay {
       if (step.param === undefined) return { kind: "click", ref: this.match(step.target, state) };
       const value = params[step.param];
       if (typeof value !== "string") throw new StepError(`parameter ${step.param} must be a string`);
+      try {
+        const group = this.choices.groupedRadio(step.target, state.elements);
+        if (group !== undefined) {
+          const option = this.choices.optionOf(group, value);
+          return { kind: "select", ref: group.ref, values: [option] };
+        }
+      } catch (error) {
+        throw new StepError(error instanceof Error ? error.message : "no exact option match.");
+      }
       return { kind: "click", ref: this.match({ ...step.target, label: value }, state) };
     }
     const ref = this.match(step.target, state);
