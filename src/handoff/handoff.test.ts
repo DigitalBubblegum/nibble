@@ -398,7 +398,13 @@ test("a page that sends its form when a field changes cannot send it while field
       assert.deepEqual(values["name"], ["Ada"]);
       assert.deepEqual(values["email"], ["ada@example.test"]);
 
-      // Once refilling is over the person can send the form.
+      // Once refilling is over the page can post again and the person can send the form.
+      const posted = await visible.page.evaluate(async () => {
+        const response = await fetch("/submit/after-refill", { method: "POST", body: new FormData() });
+        return response.status;
+      });
+      assert.equal(posted, 200, "the hold is released after refilling");
+      server.submissions.length = 0;
       await visible.page.evaluate(() => {
         document.querySelector("form")?.requestSubmit();
       });

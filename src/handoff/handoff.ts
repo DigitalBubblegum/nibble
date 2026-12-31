@@ -81,6 +81,47 @@ function wouldSend(request: Request, site: string): boolean {
 }
 
 /**
+ * In each of the site's own frames, cancels any page change before it starts, so a form the
+ * page's scripts send never leaves the page and the page stays as it is. Best effort: the
+ * network hold below catches anything this misses. Returns a function that removes it.
+ */
+async function cancelPageChanges(session: BrowserSession, site: string): Promise<() => Promise<void>> {
+  const removers: (() => Promise<void>)[] = [];
+  try {
+    const frames = session.page
+      .frames()
+      .filter((frame) => frame.parentFrame() === null || originOf(frame.url()) === site);
+    for (const frame of frames) {
+      try {
+        const remove = await frame.evaluateHandle(() => {
+          const navigation = (globalThis as { navigation?: EventTarget }).navigation;
+          const cancel = (event: Event): void => {
+            if (event.cancelable) event.preventDefault();
+          };
+          navigation?.addEventListener("navigate", cancel);
+          return () => {
+            navigation?.removeEventListener("navigate", cancel);
+          };
+        });
+        removers.push(async () => {
+          await remove.evaluate((undo) => {
+            undo();
+          });
+          await remove.dispose();
+        });
+      } catch {
+        // A frame that went away or will not answer is left to the network hold.
+      }
+    }
+  } catch {
+    // No frames to reach: the network hold still applies.
+  }
+  return async () => {
+    await Promise.all(removers.map((undo) => undo().catch(() => undefined)));
+  };
+}
+
+/**
  * Holds back everything the window would send until the returned function is called.
  * A held page change is answered with "no content", so the browser stays on the filled page.
  */
@@ -101,7 +142,9 @@ async function holdSending(session: BrowserSession, site: string): Promise<() =>
     }
   };
   await context.route("**/*", handler);
+  const allowPageChanges = await cancelPageChanges(session, site);
   return async () => {
+    await allowPageChanges();
     await context.unroute("**/*", handler).catch(() => undefined);
   };
 }

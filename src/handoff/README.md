@@ -9,3 +9,5 @@ Gets the owner's attention when only a human can continue, and opens a page that
 ## Known limit
 
 The visible window is a new page. Anything the site kept on its server for the old page, such as an upload already sent or a step already completed, may be lost. A failed refill says so, names the step that failed and leaves the window open where it stopped.
+
+The hold on sending during a refill lasts half a second after the last field. A page that waits longer before sending, or sends over an open WebSocket, is not held, and a lookup that uses POST, such as a list that loads its choices, may fail during the refill, which then reports the step that failed.

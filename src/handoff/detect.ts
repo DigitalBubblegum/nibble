@@ -78,7 +78,7 @@ function captchaUrl(raw: string): URL | null {
 
 /**
  * A Turnstile widget stays on the page once passed, often without the person doing anything.
- * It is passed when every Turnstile answer field on the page that holds it has a value.
+ * It counts as passed when every Turnstile answer field on the page that holds it has a value.
  */
 async function turnstilePassed(frame: Frame): Promise<boolean> {
   const parent = frame.parentFrame();
@@ -86,10 +86,8 @@ async function turnstilePassed(frame: Frame): Promise<boolean> {
   try {
     const passed: unknown = await parent.evaluate(() => {
       const answers = [...document.querySelectorAll('input[name="cf-turnstile-response"]')];
-      return (
-        answers.length > 0 &&
-        answers.every((answer) => answer instanceof HTMLInputElement && answer.value.length > 0)
-      );
+      // With no answer field to read, it cannot be told apart from a passed one: report nothing.
+      return answers.every((answer) => answer instanceof HTMLInputElement && answer.value.length > 0);
     });
     return passed === true;
   } catch {
