@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { PageState } from "../contracts.ts";
+import { render } from "./index.ts";
 import { shortenUrlsInText } from "./text.ts";
 
 const SECRET = "nibble-secret-not-real";
@@ -178,6 +180,9 @@ test("very long lines are shortened in linear time", () => {
     "(".repeat(size),
     `[x](${"(".repeat(size)}`,
     "\\".repeat(size),
+    `[x](a ${"](a ".repeat(size / 4)}${")".repeat(size / 4 + 1)}`,
+    "[x](a ".repeat(size / 6),
+    'https://a.test/p")'.repeat(size / 18),
   ];
   for (const input of inputs) {
     const started = performance.now();
@@ -185,4 +190,43 @@ test("very long lines are shortened in linear time", () => {
     const elapsed = performance.now() - started;
     assert.ok(elapsed < 1_500, `${input.slice(0, 12)}… took ${Math.round(elapsed).toString()} ms`);
   }
+});
+
+test("rendering a long field value made of nested link titles finishes quickly", () => {
+  const value = `[x](a ${"](a ".repeat(25_000)}${")".repeat(25_001)}`;
+  const state: PageState = {
+    documentId: "nested",
+    url: "https://a.test/form",
+    title: value,
+    content: value,
+    elements: [{ ref: "e1", key: { role: "textbox", label: value, nth: 0, frames: [] }, value }],
+    messages: [value],
+  };
+  const started = performance.now();
+  render(state, { tier: "browser", budget: 2_000 });
+  const elapsed = performance.now() - started;
+  assert.ok(elapsed < 1_500, `render took ${Math.round(elapsed).toString()} ms`);
+});
+
+test("a URL in a link title is shortened without treating the title as more links", () => {
+  assert.equal(
+    shortenUrlsInText(`[a](/p "see https://a.test/x?q=${SECRET} ](b) https://a.test/y#${SECRET}")`),
+    '[a](/p "see https://a.test/x?… ](b) https://a.test/y")',
+  );
+});
+
+test("a query after an unmatched parenthesis, quote or angle bracket in the path is still dropped", () => {
+  for (const [input, expected] of [
+    [`go https://a.test/a))?q=${SECRET} now`, "go https://a.test/a))?… now"],
+    [`go https://a.test/a).b?q=${SECRET} now`, "go https://a.test/a).b?… now"],
+    [`go https://a.test/a)'?q=${SECRET} now`, "go https://a.test/a)'?… now"],
+    [`go https://a.test/a"b?q=${SECRET} now`, 'go https://a.test/a"b?… now'],
+    [`go https://a.test/a<b>?q=${SECRET} now`, "go https://a.test/a<b>?… now"],
+  ] as const) {
+    assert.equal(shortenUrlsInText(input), expected);
+  }
+  assert.equal(
+    shortenUrlsInText('"https://a.test/p" and (https://a.test/q).'),
+    '"https://a.test/p" and (https://a.test/q).',
+  );
 });

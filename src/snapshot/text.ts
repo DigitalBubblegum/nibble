@@ -124,6 +124,32 @@ function replaceUrls(text: string): string {
   return out + text.slice(plainStart);
 }
 
+/**
+ * Shorten bare URLs only, for a link title: a title cannot hold another link target, so it is
+ * never walked for "](" again. This keeps nested titles from recursing.
+ */
+function replaceBareUrlsOnly(text: string): string {
+  let out = "";
+  let plainStart = 0;
+  let i = 0;
+  while (i < text.length) {
+    if (text.charAt(i) === "\\" && ESCAPABLE.test(text.charAt(i + 1))) {
+      i += 2;
+      continue;
+    }
+    URL_START.lastIndex = i;
+    if (URL_START.test(text)) {
+      const end = bareUrlEnd(text, i, undefined);
+      out += `${text.slice(plainStart, i)}${shortenBareUrl(text.slice(i, end))}`;
+      i = end;
+      plainStart = end;
+      continue;
+    }
+    i += 1;
+  }
+  return out + text.slice(plainStart);
+}
+
 /** Index of the first unescaped `char` at or after `from`, or -1. */
 function indexOfUnescaped(text: string, char: string, from: number): number {
   for (let i = from; i < text.length; i += 1) {
@@ -146,11 +172,11 @@ type DestEndFinder = (destStart: number) => number;
  */
 function destEndFinder(text: string): DestEndFinder {
   const n = text.length;
-  let tables: { close: Int32Array; inner: Int32Array; gt: Int32Array; paren: Int32Array } | undefined;
+  let tables: { close: Int32Array; gt: Int32Array; paren: Int32Array } | undefined;
   const build = () => {
-    // close[p]: first ")" at depth 0 scanning from p. inner[p]: the ")" that closes an "(" just before p.
+    // close[p]: first ")" at depth 0 scanning from p. For p just after an "(", that is the
+    // ")" closing it, so the same table also skips nested groups.
     const close = new Int32Array(n + 2).fill(-1);
-    const inner = new Int32Array(n + 2).fill(-1);
     // gt[p]: first unescaped ">" scanning from p. paren[p]: first ")" at or after p.
     const gt = new Int32Array(n + 2).fill(-1);
     const paren = new Int32Array(n + 2).fill(-1);
@@ -159,24 +185,20 @@ function destEndFinder(text: string): DestEndFinder {
       paren[p] = char === ")" ? p : (paren[p + 1] ?? -1);
       if (char === "\\") {
         close[p] = close[p + 2] ?? -1;
-        inner[p] = inner[p + 2] ?? -1;
         gt[p] = gt[p + 2] ?? -1;
       } else if (char === ")") {
         close[p] = p;
-        inner[p] = p;
         gt[p] = gt[p + 1] ?? -1;
       } else if (char === "(") {
-        const nested = inner[p + 1] ?? -1;
+        const nested = close[p + 1] ?? -1;
         close[p] = nested === -1 ? -1 : (close[nested + 1] ?? -1);
-        inner[p] = nested === -1 ? -1 : (inner[nested + 1] ?? -1);
         gt[p] = gt[p + 1] ?? -1;
       } else {
         close[p] = close[p + 1] ?? -1;
-        inner[p] = inner[p + 1] ?? -1;
         gt[p] = char === ">" ? p : (gt[p + 1] ?? -1);
       }
     }
-    return { close, inner, gt, paren };
+    return { close, gt, paren };
   };
   return (destStart) => {
     let i = destStart;
@@ -198,12 +220,12 @@ function shortenMarkdownDest(dest: string): string {
     const close = indexOfUnescaped(trimmed, ">", 1);
     if (close !== -1) {
       const url = trimmed.slice(1, close);
-      return `${leading}<${shortenUrl(url)}>${replaceUrls(trimmed.slice(close + 1))}`;
+      return `${leading}<${shortenUrl(url)}>${replaceBareUrlsOnly(trimmed.slice(close + 1))}`;
     }
   }
   const space = firstUnescapedSpace(trimmed);
   const raw = space === -1 ? trimmed : trimmed.slice(0, space);
-  const rest = space === -1 ? "" : replaceUrls(trimmed.slice(space));
+  const rest = space === -1 ? "" : replaceBareUrlsOnly(trimmed.slice(space));
   return `${leading}${escapeMarkdownUrl(shortenUrl(unescapeMarkdownUrl(raw)))}${rest}`;
 }
 
@@ -261,16 +283,41 @@ function bareUrlEnd(text: string, start: number, destEnd: DestEndFinder | undefi
       continue;
     }
     if (closesLinkText(text, end, destEnd)) break;
-    if (/\s/.test(char) || char === "<" || char === ">" || char === '"') break;
-    if (char === "(") depth += 1;
-    if (char === ")") {
-      if (depth === 0 && !PATH_AFTER_PAREN.test(next)) break;
-      depth = Math.max(0, depth - 1);
+    if (/\s/.test(char)) break;
+    const stops =
+      char === "<" ||
+      char === ">" ||
+      char === '"' ||
+      (char === ")" && depth === 0 && !PATH_AFTER_PAREN.test(next));
+    if (stops) {
+      const query = queryAhead(text, end, destEnd);
+      if (query !== -1) return queryEnd(text, query, destEnd);
+      break;
     }
+    if (char === "(") depth += 1;
+    if (char === ")") depth = Math.max(0, depth - 1);
     end += 1;
   }
   while (end > start && /[.,;:!?']/.test(text.charAt(end - 1))) end -= 1;
   return end;
+}
+
+/** How far past a path stop to look for a "?" or "#" that would still belong to the URL. */
+const QUERY_LOOKAHEAD = 2_048;
+
+/**
+ * After the path stopped at an odd character, find a "?" or "#" before the next whitespace
+ * (or the "](" that closes link text), so a query behind that character is still cut. The
+ * look is capped so that many such stops on one line stay linear.
+ */
+function queryAhead(text: string, from: number, destEnd: DestEndFinder | undefined): number {
+  const limit = Math.min(text.length, from + QUERY_LOOKAHEAD);
+  for (let i = from; i < limit; i += 1) {
+    const char = text.charAt(i);
+    if (/\s/.test(char) || closesLinkText(text, i, destEnd)) return -1;
+    if (char === "?" || char === "#") return i;
+  }
+  return -1;
 }
 
 function queryEnd(text: string, queryStart: number, destEnd: DestEndFinder | undefined): number {
