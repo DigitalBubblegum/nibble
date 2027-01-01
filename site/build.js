@@ -27,7 +27,7 @@ const TASKS = [
 ];
 
 /** Files that carry generated blocks, relative to the repository root. */
-export const TARGETS = ["site/index.html", "site/index.md", "site/posts.md", "README.md"];
+export const TARGETS = ["site/index.html", "site/index.md", "README.md"];
 
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const isCount = (value) => Number.isInteger(value) && value >= 0;
@@ -220,19 +220,10 @@ export function renderMarkdown(report) {
   ].join("\n");
 }
 
-/** One sentence for the draft posts, from the job-form results. */
-export function renderPostLine(report) {
-  const shot = describe(report, "screenshots", "job-form");
-  const mcp = describe(report, "playwright-mcp", "job-form");
-  if (shot === null || mcp === null) throw new Error("bench/report.json has no job-form baseline.");
-  return `On our practice job form, an agent working from screenshots grew its context by ${shot.tokens}; with Playwright MCP's text snapshots it grew by ${mcp.tokens} (medians, ${report.models.join(", ")}).`;
-}
-
 const BLOCKS = {
   "site/index.html": { results: renderHtml },
   "site/index.md": { results: renderMarkdown },
   "README.md": { results: renderMarkdown },
-  "site/posts.md": { post: renderPostLine },
 };
 
 /** Replaces the text between `<!-- build:name -->` and `<!-- /build:name -->`. */

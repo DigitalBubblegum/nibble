@@ -231,7 +231,7 @@ test("links on the site and in the README resolve", async () => {
       await checkLink(url, from, ids);
     }
   }
-  for (const file of ["README.md", "site/index.md", "site/posts.md"]) {
+  for (const file of ["README.md", "site/index.md"]) {
     const text = await read(file);
     const links = [
       ...[...text.matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1] ?? ""),
