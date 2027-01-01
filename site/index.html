@@ -6,12 +6,12 @@
     <title>Nibble: stop feeding your agent screenshots</title>
     <meta
       name="description"
-      content="An open source browser layer for AI agents. It turns web pages into small bites of text. In development."
+      content="An open source browser layer for AI agents. It turns web pages into small bites of text instead of screenshots. Early and unreleased."
     />
     <meta property="og:title" content="Nibble: stop feeding your agent screenshots" />
     <meta
       property="og:description"
-      content="An open source browser layer for AI agents. It turns web pages into small bites of text. In development."
+      content="An open source browser layer for AI agents. It turns web pages into small bites of text instead of screenshots. Early and unreleased."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://digitalbubblegum.github.io/nibble/" />
@@ -81,15 +81,16 @@
         <div>
           <h1>Stop feeding your agent screenshots.</h1>
           <p class="lead">
-            Your agent wants to fill in one form. So it photographs the page, squints at it, clicks, and
-            photographs it again. Nibble is a browser layer that hands over the useful bite as text.
+            Nibble runs a browser for your AI agent, hands it each page as a short text description, and
+            carries out the clicks and typing the agent asks for.
           </p>
           <p class="actions">
-            <a class="button" href="#waitlist">Join the waitlist</a>
-            <a class="follow" href="https://github.com/DigitalBubblegum/nibble">Follow the build on GitHub</a>
+            <a class="button" href="#install">Try it from source</a>
+            <a class="follow" href="#results">See the numbers so far</a>
           </p>
           <p class="status">
-            In development. There is nothing to install yet, so this demo is an illustration.
+            Early and unreleased. You can build it from source and connect it to an AI app over MCP. Nibble's
+            own token savings have not been measured yet.
           </p>
         </div>
 
@@ -147,89 +148,261 @@ Remote role<span class="wide"> on the payments team</span>.
             />
             <button id="replay" type="button">Replay</button>
           </div>
+          <figcaption>An illustration of the idea, not a recording.</figcaption>
         </figure>
       </section>
 
-      <section class="live" aria-labelledby="live-title">
-        <h2 id="live-title">Watch it get built</h2>
-        <p id="live-summary" role="status">Each piece links to its plan or its code on GitHub.</p>
+      <section class="demo" id="demo" aria-labelledby="demo-title">
+        <h2 id="demo-title">Side by side: coming soon</h2>
+        <p>
+          This is where a recording will show the same practice job form filled in twice: once from
+          screenshots and once with Nibble, each with its running token count from a real benchmark run and
+          its playback speed stated. The applicant will be invented.
+        </p>
+        <p>
+          Nibble's own benchmark run has not happened yet, so there is nothing real to record. We won't stage
+          one.
+        </p>
+      </section>
+
+      <section class="results" id="results" aria-labelledby="results-title">
+        <h2 id="results-title">Results so far</h2>
+        <p>
+          We measured two of the comparison tools first, screenshots and Playwright MCP, on the project's
+          practice pages. The report keeps every one of their runs, failures included. The figure is how much
+          the agent's context grew from its first turn to its last. It leaves out fixed overhead, such as tool
+          definitions, which the full report gives separately.
+        </p>
+        <!-- build:results -->
+        <div class="table" role="region" aria-labelledby="results-caption" tabindex="0">
+          <table>
+            <caption id="results-caption">
+              Context tokens per task: median of correct runs, lower is better
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Task</th>
+                <th scope="col">Screenshots</th>
+                <th scope="col">Playwright MCP</th>
+                <th scope="col">agent-browser</th>
+                <th scope="col">Nibble</th>
+                <th scope="col">Nibble replay</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Find a fact in an article</th>
+                <td>
+                  <b>1,811 tokens</b><small>range 1,769 to 1,812</small
+                  ><small>5 of 5 correct, median 5.3 s</small><small>$0.11 for all 5 runs</small>
+                </td>
+                <td>
+                  <b>1,217 tokens</b><small>range 1,196 to 1,217</small
+                  ><small>5 of 5 correct, median 4.9 s</small><small>$0.06 for all 5 runs</small>
+                </td>
+                <td class="none">Not measured yet</td>
+                <td class="none">Coming soon: not run yet</td>
+                <td class="none">Coming soon: not run yet</td>
+              </tr>
+              <tr>
+                <th scope="row">Find a fact in a single-page app</th>
+                <td>
+                  <b>1,753 tokens</b><small>range 1,750 to 1,753</small
+                  ><small>5 of 5 correct, median 5.2 s</small><small>$0.06 for all 5 runs</small>
+                </td>
+                <td>
+                  <b>506 tokens</b><small>range 506 to 507</small><small>5 of 5 correct, median 5.4 s</small
+                  ><small>$0.04 for all 5 runs</small>
+                </td>
+                <td class="none">Not measured yet</td>
+                <td class="none">Coming soon: not run yet</td>
+                <td class="none">Coming soon: not run yet</td>
+              </tr>
+              <tr>
+                <th scope="row">Fill in a job form</th>
+                <td>
+                  <b>26,623 tokens</b><small>range 23,993 to 43,143</small
+                  ><small>5 of 5 correct, median 50 s</small><small>$1.09 for all 5 runs</small>
+                </td>
+                <td>
+                  <b>8,387 tokens</b><small>range 8,160 to 13,265</small
+                  ><small>5 of 5 correct, median 23 s</small><small>$0.32 for all 5 runs</small>
+                </td>
+                <td class="none">Not measured yet</td>
+                <td class="none">Coming soon: not run yet</td>
+                <td class="none">Coming soon: not run yet</td>
+              </tr>
+              <tr>
+                <th scope="row">Fill in a form inside a frame</th>
+                <td>
+                  <b>10,970 tokens</b><small>range 8,745 to 10,982</small
+                  ><small>5 of 5 correct, median 23 s</small><small>$0.38 for all 5 runs</small>
+                </td>
+                <td>
+                  <b>1,702 tokens</b><small>range 1,623 to 1,716</small
+                  ><small>5 of 5 correct, median 11 s</small><small>$0.09 for all 5 runs</small>
+                </td>
+                <td class="none">Not measured yet</td>
+                <td class="none">Coming soon: not run yet</td>
+                <td class="none">Coming soon: not run yet</td>
+              </tr>
+              <tr>
+                <th scope="row">Fill in a three-step form</th>
+                <td>
+                  <b>14,775 tokens</b><small>range 12,730 to 16,329</small
+                  ><small>5 of 5 correct, median 28 s</small><small>$0.50 for all 5 runs</small>
+                </td>
+                <td>
+                  <b>2,583 tokens</b><small>range 2,472 to 2,625</small
+                  ><small>5 of 5 correct, median 14 s</small><small>$0.12 for all 5 runs</small>
+                </td>
+                <td class="none">Not measured yet</td>
+                <td class="none">Coming soon: not run yet</td>
+                <td class="none">Coming soon: not run yet</td>
+              </tr>
+              <tr>
+                <th scope="row">Fill in ten job forms in one conversation</th>
+                <td>
+                  <b>100,807 tokens</b><small>range 94,106 to 107,508</small
+                  ><small>2 of 5 correct, median 233 s</small><small>$4.74 for all 5 runs</small>
+                </td>
+                <td>
+                  <b>6,847 tokens</b><small>range 6,369 to 21,351</small
+                  ><small>5 of 5 correct, median 26 s</small><small>$0.36 for all 5 runs</small>
+                </td>
+                <td class="none">Not measured yet</td>
+                <td class="none">Coming soon: not run yet</td>
+                <td class="none">Coming soon: not run yet</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <ul class="notes">
+          <li>
+            Model and tools: claude-sonnet-5-6 on 2026-12-30, with @playwright/mcp 0.0.88, claude-code
+            2.1.358.
+          </li>
+          <li>
+            60 runs in all, costing $7.87. Runs that failed or got an answer wrong: Screenshots, fill in ten
+            job forms in one conversation: runs 1, 4 and 5. None of these 60 runs was dropped.
+          </li>
+          <li>The 80% target has not been evaluated, because Nibble has no results yet.</li>
+        </ul>
+        <!-- /build:results -->
+        <ul class="caveats">
+          <li>
+            The screenshots arm can press only one key per call, so typing costs it more than it would cost a
+            computer-use tool that types whole words. Keep that in mind when comparing against it.
+          </li>
+          <li>
+            agent-browser has not been measured yet. A first try failed because it was not installed, and
+            those runs were left out of the report.
+          </li>
+          <li>
+            Nibble's columns fill in after its first measured runs. Until then there is no savings figure, and
+            the saving in the plan is a target, not a claim.
+          </li>
+        </ul>
+        <p>
+          <a href="https://github.com/DigitalBubblegum/nibble/blob/main/bench/report.md"
+            >Read the full report</a
+          >
+          or
+          <a href="https://github.com/DigitalBubblegum/nibble/tree/main/bench/results"
+            >the record of every run</a
+          >.
+        </p>
+      </section>
+
+      <section class="install" id="install" aria-labelledby="install-title">
+        <h2 id="install-title">Try it</h2>
+        <p>
+          Nibble is not on npm yet. You need Node 24 or later, Git, and macOS or Linux. These steps download
+          the code and its own copy of Chromium, and build it:
+        </p>
+        <pre
+          role="region"
+          tabindex="0"
+          aria-label="Install commands"
+        ><code>git clone https://github.com/DigitalBubblegum/nibble.git
+cd nibble
+npm ci
+npx playwright install chromium
+npm run build</code></pre>
+        <p>Then connect it to your AI app. For Claude Code, run this in the same folder:</p>
+        <pre
+          role="region"
+          tabindex="0"
+          aria-label="Connect to Claude Code"
+        ><code>claude mcp add --scope user nibble -- node "$PWD/dist/cli/index.js" mcp</code></pre>
+        <p>
+          Any other app that runs local MCP servers takes the command <code>node</code> with the arguments
+          <code>/absolute/path/to/nibble/dist/cli/index.js mcp</code>. Nibble starts a small background
+          process when your app starts it, and opens its browser with the first page. On Linux, if Chromium is
+          missing system libraries, run <code>npx playwright install --with-deps chromium</code> instead; it
+          uses sudo, which may ask for your password.
+        </p>
+        <p>
+          The
+          <a href="https://github.com/DigitalBubblegum/nibble/blob/main/docs/setup.md">setup guide</a>
+          covers other AI apps and how to make your agent prefer Nibble over its built-in web tools.
+        </p>
+      </section>
+
+      <section class="repeat" id="repeat" aria-labelledby="repeat-title">
+        <h2 id="repeat-title">Check our numbers</h2>
+        <p>
+          The benchmark runs Claude Code against the practice pages and grades every submitted field. It needs
+          the <code>claude</code> command line and spends your own Claude usage, so it says how many runs it
+          plans and asks before it starts.
+        </p>
+        <pre
+          role="region"
+          tabindex="0"
+          aria-label="Benchmark commands"
+        ><code>node bench/run.ts --arm screenshots --max-budget-usd 2
+node bench/run.ts --arm playwright-mcp --max-budget-usd 2
+node bench/make-report.ts --in bench/results/screenshots-….json \
+  --in bench/results/playwright-mcp-….json --json bench/report.json --md bench/report.md</code></pre>
+        <p>
+          <code>--max-budget-usd</code> stops any single run once it has spent about that amount. The
+          <a href="https://github.com/DigitalBubblegum/nibble/blob/main/bench/README.md">benchmark guide</a>
+          has the details.
+        </p>
+      </section>
+
+      <section class="limits" id="limits" aria-labelledby="limits-title">
+        <h2 id="limits-title">What it can't do yet</h2>
         <ul>
-          <li data-feature="00-scaffold" data-state="done">
-            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/00-scaffold/spec.md"
-              >Foundations</a
-            ><span class="what">Tests, checks and practice pages</span><span class="state">Built</span>
+          <li>
+            Approving anything Nibble asks about needs its command line, which is still in review. At the
+            default approval level, an agent can fill in a form but stops before it submits.
           </li>
-          <li data-feature="01-egress">
-            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/01-egress/spec.md"
-              >Network guard</a
-            ><span class="what">Keeps agents out of private networks</span><span class="state">Planned</span>
+          <li>Taking over a page at a CAPTCHA and saving logins also wait for the command line.</li>
+          <li>
+            Nibble decides what counts as submitting from a control's label and type, in English for now. A
+            misleading or untranslated label can get past it, so <code>final</code> may not stop before every
+            submit. <code>dryRun</code> uses the same labels, so it doesn't close this gap. On sites you don't
+            trust, use <code>everything</code>, which asks before every step.
           </li>
-          <li data-feature="02-policy">
-            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/02-policy/spec.md"
-              >Approval rules</a
-            ><span class="what">Decides when to ask you</span><span class="state">Planned</span>
+          <li>
+            Windows is not supported. Nibble does not solve CAPTCHAs, try to get past bot detection, or attach
+            to a browser you already have open.
           </li>
-          <li data-feature="03-reader">
-            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/03-reader/spec.md"
-              >Page reader</a
-            ><span class="what">Reads simple pages without a browser</span><span class="state">Planned</span>
+          <li>
+            Page text is untrusted. Nibble drops hidden text and labels page content as untrusted, which makes
+            prompt injection harder but does not prevent it. The approval rules are the real control.
           </li>
-          <li data-feature="04-snapshot">
-            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/04-snapshot/spec.md"
-              >Snapshot</a
-            ><span class="what">Turns a live page into text</span><span class="state">Planned</span>
+          <li>
+            Agents get no tool to approve their own actions. An agent with unrestricted shell access, running
+            as your user, could still get around that.
           </li>
-          <li data-feature="05-browser">
-            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/05-browser/spec.md"
-              >Browser</a
-            ><span class="what">Clicks, types and uploads</span><span class="state">Planned</span>
-          </li>
-          <li data-feature="06-vault">
-            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/06-vault/spec.md"
-              >Login vault</a
-            ><span class="what">Keeps your sessions encrypted</span><span class="state">Planned</span>
-          </li>
-          <li data-feature="07-recipes">
-            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/07-recipes/spec.md"
-              >Recipes</a
-            ><span class="what">Records a run and replays it</span><span class="state">Planned</span>
-          </li>
-          <li data-feature="08-handoff">
-            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/08-handoff/spec.md"
-              >Alarm</a
-            ><span class="what">Calls you when a human is needed</span><span class="state">Planned</span>
-          </li>
-          <li data-feature="09-engine">
-            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/09-engine/spec.md"
-              >Engine</a
-            ><span class="what">Connects all the pieces</span><span class="state">Planned</span>
-          </li>
-          <li data-feature="10-cli">
-            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/10-cli/spec.md"
-              >Command line</a
-            ><span class="what">Nibble in your terminal</span><span class="state">Planned</span>
-          </li>
-          <li data-feature="11-mcp">
-            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/11-mcp/spec.md"
-              >MCP server</a
-            ><span class="what">Plugs into your agent</span><span class="state">Planned</span>
-          </li>
-          <li data-feature="12-benchmark">
-            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/12-benchmark/spec.md"
-              >Benchmark</a
-            ><span class="what">Finds out if any of this works</span><span class="state">Planned</span>
-          </li>
-          <li data-feature="13-site">
-            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/13-site/spec.md"
-              >Launch site</a
-            ><span class="what">Real numbers and a real demo</span><span class="state">Planned</span>
-          </li>
+          <li>The results above come from local practice pages, not live sites.</li>
         </ul>
       </section>
 
       <section class="how">
         <h2>One page, three bites</h2>
-        <p>This is the plan. The list above shows how far we've got.</p>
         <ol>
           <li>
             <h3>Read</h3>
@@ -238,15 +411,15 @@ Remote role<span class="wide"> on the payments team</span>.
           <li>
             <h3>Act</h3>
             <p>
-              The agent fills many fields in one go. Nibble does the clicking and sends back only what
+              The agent sends many actions in one call. Nibble carries them out and sends back only what
               changed.
             </p>
           </li>
           <li>
             <h3>Repeat</h3>
             <p>
-              A run that worked becomes a recipe. Next time, replay it with new answers and barely any
-              thinking.
+              A run that worked can be saved as a recipe and replayed with new answers. Recipes keep field
+              names, never the values you typed.
             </p>
           </li>
         </ol>
@@ -256,8 +429,10 @@ Remote role<span class="wide"> on the payments team</span>.
         <div>
           <h2>You hold the leash</h2>
           <p>
-            One file, <code>security.json</code>, will decide how much your agent can do before it has to ask
-            you. At a CAPTCHA, Nibble will stop and make a loud noise until you show up.
+            One file, <code>~/.config/nibble/security.json</code>, decides how much your agent can do before
+            it has to ask you. Filling in password fields is always refused, and file uploads are refused
+            until you list the folders they may come from in <code>uploadRoots</code>. At a CAPTCHA, Nibble
+            stops and sounds an alarm on your computer.
           </p>
         </div>
         <dl>
@@ -275,14 +450,87 @@ Remote role<span class="wide"> on the payments team</span>.
           </div>
         </dl>
       </section>
-      <section class="score">
-        <h2>Tokens saved: no&nbsp;idea&nbsp;yet</h2>
-        <p>
-          We think it will be a lot. Thinking isn't measuring, so there is no big number here. Nibble will be
-          tested against screenshots and against the tools that already use text. The results go on this page,
-          including if they're embarrassing.
+
+      <section class="live" aria-labelledby="live-title">
+        <h2 id="live-title">Watch it get built</h2>
+        <p id="live-summary" role="status">
+          Each piece links to its plan or its code on GitHub. Without JavaScript, the list shows the state
+          when this page was published.
         </p>
+        <ul>
+          <li data-feature="00-scaffold" data-state="done">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/00-scaffold/spec.md"
+              >Foundations</a
+            ><span class="what">Tests, checks and practice pages</span><span class="state">Built</span>
+          </li>
+          <li data-feature="01-egress" data-state="done">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/01-egress/spec.md"
+              >Network guard</a
+            ><span class="what">Keeps agents out of private networks</span><span class="state">Built</span>
+          </li>
+          <li data-feature="02-policy" data-state="done">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/02-policy/spec.md"
+              >Approval rules</a
+            ><span class="what">Decides when to ask you</span><span class="state">Built</span>
+          </li>
+          <li data-feature="03-reader" data-state="done">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/03-reader/spec.md"
+              >Page reader</a
+            ><span class="what">Reads simple pages without a browser</span><span class="state">Built</span>
+          </li>
+          <li data-feature="04-snapshot" data-state="done">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/04-snapshot/spec.md"
+              >Snapshot</a
+            ><span class="what">Turns a live page into text</span><span class="state">Built</span>
+          </li>
+          <li data-feature="05-browser" data-state="done">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/05-browser/spec.md"
+              >Browser</a
+            ><span class="what">Clicks, types and uploads</span><span class="state">Built</span>
+          </li>
+          <li data-feature="06-vault" data-state="done">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/06-vault/spec.md"
+              >Login vault</a
+            ><span class="what">Keeps your sessions encrypted</span><span class="state">Built</span>
+          </li>
+          <li data-feature="07-recipes" data-state="done">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/07-recipes/spec.md"
+              >Recipes</a
+            ><span class="what">Records a run and replays it</span><span class="state">Built</span>
+          </li>
+          <li data-feature="08-handoff" data-state="done">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/08-handoff/spec.md"
+              >Alarm</a
+            ><span class="what">Sounds an alarm when a human is needed</span><span class="state">Built</span>
+          </li>
+          <li data-feature="09-engine" data-state="done">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/09-engine/spec.md"
+              >Engine</a
+            ><span class="what">Connects all the pieces</span><span class="state">Built</span>
+          </li>
+          <li data-feature="10-cli" data-state="review">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/10-cli/spec.md"
+              >Command line</a
+            ><span class="what">Nibble in your terminal</span><span class="state">In review</span>
+          </li>
+          <li data-feature="11-mcp" data-state="done">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/11-mcp/spec.md"
+              >MCP server</a
+            ><span class="what">Plugs into your agent</span><span class="state">Built</span>
+          </li>
+          <li data-feature="12-benchmark" data-state="done">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/12-benchmark/spec.md"
+              >Benchmark</a
+            ><span class="what">Finds out if any of this works</span><span class="state">Built</span>
+          </li>
+          <li data-feature="13-site" data-state="done">
+            <a href="https://github.com/DigitalBubblegum/nibble/blob/main/.scratch/13-site/spec.md"
+              >Launch site</a
+            ><span class="what">This page</span><span class="state">Built</span>
+          </li>
+        </ul>
       </section>
+
       <!-- Google rejects unknown price values without telling the page, so each option must match the Google Form word for word. -->
       <section class="waitlist" id="waitlist" aria-labelledby="waitlist-title">
         <div>

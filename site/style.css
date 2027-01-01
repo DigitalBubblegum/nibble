@@ -581,12 +581,12 @@ ol {
   list-style: none;
 }
 
-ul {
+.live ul {
   margin-top: 3rem;
   border-top: 1px solid var(--line);
 }
 
-ul li {
+.live li {
   position: relative;
   display: grid;
   grid-template-columns: 12rem 1fr 10rem;
@@ -595,20 +595,20 @@ ul li {
   border-bottom: 1px solid var(--line);
 }
 
-ul a {
+.live li a {
   width: fit-content;
   font-weight: 600;
   text-decoration: none;
 }
 
 /* The whole row is clickable. */
-ul a::after {
+.live li a::after {
   position: absolute;
   inset: 0;
   content: "";
 }
 
-ul li:hover a {
+.live li:hover a {
   text-decoration: underline;
 }
 
@@ -774,7 +774,7 @@ footer {
     display: none;
   }
 
-  ul li {
+  .live li {
     grid-template-columns: 1fr 9.75rem;
     column-gap: 0.5rem;
   }
@@ -923,4 +923,132 @@ form .button:disabled {
 
 .lost .button {
   margin-top: 2rem;
+}
+
+/* Launch sections */
+
+.demo,
+.install,
+.limits {
+  background: var(--surface);
+}
+
+.demo p,
+.results > p,
+.install p,
+.repeat p {
+  max-width: 46rem;
+}
+
+figcaption {
+  margin-top: 0.75rem;
+  color: var(--soft);
+  font-size: 1rem;
+}
+
+.install pre,
+.repeat pre {
+  max-width: 100%;
+  margin-top: 1.25rem;
+  padding: 1.25rem 1.5rem;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--ground);
+  font-size: 1rem;
+  white-space: pre;
+}
+
+.repeat pre {
+  background: var(--surface);
+}
+
+.install pre + p,
+.repeat pre + p {
+  margin-top: 1.25rem;
+}
+
+/* The results table scrolls sideways on narrow screens instead of squeezing. */
+.table {
+  margin-top: 2.5rem;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--surface);
+}
+
+table {
+  width: 100%;
+  min-width: 52rem;
+  border-collapse: collapse;
+  font-size: 1rem;
+}
+
+caption {
+  padding: 1rem 1.25rem;
+  color: var(--soft);
+  text-align: left;
+}
+
+th,
+td {
+  padding: 0.85rem 1.25rem;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+thead th {
+  font-family: var(--display);
+}
+
+tbody th {
+  font-weight: 600;
+}
+
+td b,
+td small {
+  display: block;
+}
+
+td small {
+  color: var(--soft);
+  font-size: 0.875rem;
+}
+
+td.none {
+  color: var(--soft);
+  font-style: italic;
+}
+
+.notes,
+.caveats,
+.limits ul {
+  max-width: 46rem;
+  margin-top: 1.75rem;
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+
+.notes li + li,
+.caveats li + li,
+.limits li + li {
+  margin-top: 0.6rem;
+}
+
+.notes {
+  color: var(--soft);
+  font-size: 1rem;
+}
+
+.results > p:last-child {
+  margin-top: 1.75rem;
+}
+
+@media (max-width: 44rem) {
+  .install pre,
+  .repeat pre {
+    padding: 1rem;
+    font-size: 0.8125rem;
+  }
 }
