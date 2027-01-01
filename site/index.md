@@ -58,7 +58,7 @@ The benchmark spends your own Claude usage and asks before it starts. See https:
 
 - Approving anything Nibble asks about needs the command line, which is still in review. At the default approval level, an agent fills in a form but stops before it submits.
 - Taking over at a CAPTCHA and saving logins also wait for the command line.
-- Nibble decides what counts as submitting from button and key labels, in English for now. A misleading or untranslated label can get past it, so `final` may not stop before every submit. Use `dryRun` or `everything` on sites you don't trust.
+- Nibble decides what counts as submitting from a control's label and type, in English for now. A misleading or untranslated label can get past it, so `final` may not stop before every submit. `dryRun` uses the same labels, so it doesn't close this gap. On sites you don't trust, use `everything`, which asks before every step.
 - No Windows, no CAPTCHA solving, no bot-detection evasion, no attaching to an open browser.
 - Page text is untrusted. Nibble drops hidden text and labels page content, which makes prompt injection harder but does not prevent it. The approval rules are the real control.
 - Agents get no approve tool, but an agent with unrestricted shell access running as your user could still get around that.

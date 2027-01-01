@@ -61,7 +61,7 @@ Filling in password fields is always refused. File uploads are refused until you
 
 ## Security limits
 
-- Nibble decides what counts as submitting from button and key labels, in English for v1. A misleading or untranslated label can defeat it, so `final` may not stop before every submit. Use `dryRun` or `everything` on sites you don't trust.
+- Nibble decides what counts as submitting from a control's label and type, in English for v1. A misleading or untranslated label can defeat it, so `final` may not stop before every submit. `dryRun` uses the same labels, so it doesn't close this gap. On sites you don't trust, use `everything`, which asks before every step.
 - Page text is untrusted. Nibble drops hidden text and labels page content as untrusted. This reduces prompt injection; it does not prevent it. The approval rules are the real control.
 - Agents get no approve tool. The owner commands, in the command line that is still in review, are specified to refuse to run without an interactive terminal. An agent with unrestricted shell access running as the same user could still defeat this.
 - Saved logins, typed values and upload contents never appear in results, logs or recipes. The one exception is current field values in a snapshot, with password values always masked.

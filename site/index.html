@@ -376,9 +376,10 @@ node bench/make-report.ts --in bench/results/screenshots-….json \
           </li>
           <li>Taking over a page at a CAPTCHA and saving logins also wait for the command line.</li>
           <li>
-            Nibble decides what counts as submitting from button and key labels, in English for now. A
+            Nibble decides what counts as submitting from a control's label and type, in English for now. A
             misleading or untranslated label can get past it, so <code>final</code> may not stop before every
-            submit. Use <code>dryRun</code> or <code>everything</code> on sites you don't trust.
+            submit. <code>dryRun</code> uses the same labels, so it doesn't close this gap. On sites you don't
+            trust, use <code>everything</code>, which asks before every step.
           </li>
           <li>
             Windows is not supported. Nibble does not solve CAPTCHAs, try to get past bot detection, or attach

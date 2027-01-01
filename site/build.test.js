@@ -80,7 +80,7 @@ test("the 80% target: the site refuses to guess wording for an evaluated target"
   const r = parseReport(JSON.stringify(good));
   assert.match(renderMarkdown(r), /not been evaluated, because Nibble has no results yet/);
   const withNibble = { ...r, cells: [...r.cells, { ...r.cells[0], arm: "nibble" }] };
-  assert.match(renderMarkdown(withNibble), new RegExp(`The report says: ${good.target80.reason}`));
+  assert.ok(renderMarkdown(withNibble).includes(`The report says: ${good.target80.reason}`));
 });
 
 test("the results show every arm, and say plainly which are not measured", async () => {
