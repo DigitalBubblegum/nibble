@@ -22,7 +22,7 @@ npm run build
 
 Nibble runs its own headless Chromium, so the `playwright install` step is required. Without it, every page opened in `act` mode fails with "Could not start Chromium. Run `npx playwright install chromium` and try again." So do `replay`, a page opened in `read` mode with a login profile, and a page Nibble cannot read without a browser.
 
-On Linux, Chromium also needs some system libraries. If it is installed but still will not start, `npx playwright install --with-deps chromium` installs them too (it uses `sudo`).
+On Linux, Chromium also needs some system libraries. On Debian or Ubuntu, if it is installed but still will not start, `npx playwright install --with-deps chromium` installs them too (it uses `sudo`). On other Linux distributions, install them with your package manager.
 
 `npm run build` writes the program to `dist/`. Run it again after each `git pull`. Then restart the daemon (see [How it runs](#how-it-runs)) and restart your AI app, or reconnect its Nibble server (for example from `/mcp` in Claude Code), so both use the new code.
 
@@ -189,7 +189,7 @@ To restart it sooner, for example after editing `security.json` or rebuilding, s
 pkill -f 'dist/daemon/main.js'
 ```
 
-This stops every Nibble daemon you are running and closes any open sessions. If a message from Nibble tells you to run `nibble stop`, use this line instead. If the daemon restarts in the middle of `open`, `act`, `finish` or `replay`, the agent is told that the action was not retried and to check `sessions`. `look`, `sessions` and `recipes` reconnect and try again by themselves.
+This stops every Nibble daemon you are running and closes any open sessions. If a message from Nibble tells you to run `nibble stop`, use this line instead, and if the message comes back, restart your AI app too. If the daemon restarts in the middle of `open`, `act`, `finish` or `replay`, the agent is told that the action was not retried and to check `sessions`. `look`, `sessions` and `recipes` reconnect and try again by themselves.
 
 ## What is not built or tested yet
 
