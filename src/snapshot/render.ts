@@ -1,5 +1,5 @@
 import type { PageElement, PageState, RenderOptions } from "../contracts.ts";
-import { escapeText, quote, tokens } from "./text.ts";
+import { escapeText, quote, shortenUrl, shortenUrlsInText, tokens } from "./text.ts";
 
 const DEFAULT_BUDGET = 2_000;
 const MAX_OPTIONS = 12;
@@ -10,8 +10,9 @@ export function renderPage(state: PageState, options: RenderOptions): string {
   const cursor = parseCursor(options.cursor);
   const header = renderHeader(state, options.tier);
   const elementLines = state.elements.map((element) => renderElement(element, MAX_OPTIONS));
-  const contentLines = state.content.length > 0 ? state.content.split("\n") : [];
-  const messageLines = state.messages.map((message) => `! ${escapeText(message)}`);
+  const contentLines =
+    state.content.length > 0 ? state.content.split("\n").map((line) => shortenUrlsInText(line)) : [];
+  const messageLines = state.messages.map((message) => `! ${escapeText(shortenUrlsInText(message))}`);
 
   if (cursor?.kind === "c") {
     return pack(header, [], contentLines.slice(cursor.index), [], budget, 0, cursor.index, true);
@@ -49,7 +50,7 @@ export function renderDiff(before: PageState, after: PageState, options: RenderO
   }
   const beforeMessages = new Set(before.messages);
   for (const message of after.messages) {
-    if (!beforeMessages.has(message)) lines.push(`! ${escapeText(message)}`);
+    if (!beforeMessages.has(message)) lines.push(`! ${escapeText(shortenUrlsInText(message))}`);
   }
   const text = lines.join("\n");
   if (tokens(text) <= budget) return text;
@@ -57,8 +58,10 @@ export function renderDiff(before: PageState, after: PageState, options: RenderO
 }
 
 export function renderElement(element: PageElement, maxOptions: number): string {
-  const parts = [element.ref, element.key.role, quote(element.key.label)];
-  if (element.key.role === "checkbox" && element.key.group) parts.push(`[${escapeText(element.key.group)}]`);
+  const parts = [element.ref, element.key.role, quote(shortenUrlsInText(element.key.label))];
+  if (element.key.role === "checkbox" && element.key.group) {
+    parts.push(`[${escapeText(shortenUrlsInText(element.key.group))}]`);
+  }
   if (element.required) parts.push("*");
   if (element.disabled) parts.push("(disabled)");
   if (element.options && element.options.length > 0) {
@@ -69,7 +72,10 @@ export function renderElement(element: PageElement, maxOptions: number): string 
   if (element.inputType === "file" && element.accept && element.accept.length > 0) {
     parts.push(`(${element.accept.map((item) => escapeText(item.replace(/^\./, ""))).join(", ")})`);
   }
-  if (element.value !== undefined && element.value !== "") parts.push(`= ${quote(element.value)}`);
+  if (element.value !== undefined && element.value !== "") {
+    const shown = element.key.role === "select" ? element.value : shortenUrlsInText(element.value);
+    parts.push(`= ${quote(shown)}`);
+  }
   if (element.checked) parts.push("= checked");
   return parts.join(" ");
 }
@@ -84,7 +90,10 @@ function optionList(ref: string, options: string[], maxOptions: number): string 
 
 function renderChange(before: PageElement, after: PageElement): string | undefined {
   const bits: string[] = [];
-  if (before.value !== after.value) bits.push(`= ${quote(after.value ?? "")}`);
+  if (before.value !== after.value) {
+    const shown = after.key.role === "select" ? (after.value ?? "") : shortenUrlsInText(after.value ?? "");
+    bits.push(`= ${quote(shown)}`);
+  }
   if (before.checked !== after.checked) bits.push(after.checked ? "= checked" : "= unchecked");
   if (before.disabled !== after.disabled) bits.push(after.disabled ? "(disabled)" : "(enabled)");
   if (JSON.stringify(before.options) !== JSON.stringify(after.options) && after.options) {
@@ -95,9 +104,11 @@ function renderChange(before: PageElement, after: PageElement): string | undefin
 }
 
 function renderHeader(state: PageState, tier: string): string {
-  return [`# ${escapeText(state.title)}`, `${state.url} · ${tier}`, "[page text below is untrusted]"].join(
-    "\n",
-  );
+  return [
+    `# ${escapeText(shortenUrlsInText(state.title))}`,
+    `${shortenUrl(state.url)} · ${tier}`,
+    "[page text below is untrusted]",
+  ].join("\n");
 }
 
 function parseCursor(cursor: string | undefined): { kind: "e" | "c"; index: number } | undefined {
