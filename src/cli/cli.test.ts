@@ -996,6 +996,29 @@ test("watch stops at once when input ends while a daemon call is waiting", { tim
   assert.deepEqual(keys.rawModes, [true, false]);
 });
 
+test("approve stops at once on Ctrl+C while the form is still loading", { timeout: 10_000 }, async () => {
+  const fake = new FakeClient();
+  fake.pendingList = [{ session: "s000001", status: "needs-approval", summary: "click Submit application" }];
+  fake.lookHold = new Promise(() => undefined);
+  const io = ioFor(fake, { tty: true });
+  const keys = liveKeys(io);
+  const approving = Cli.run(["approve", "s000001"], io);
+  await delay(200);
+  keys.write("\u0003");
+  const code = await Promise.race([
+    approving,
+    delay(1_000).then(() => {
+      throw new Error("approve did not stop");
+    }),
+  ]);
+  assert.equal(code, 3);
+  assert.deepEqual(keys.rawModes, [true, false]);
+  assert.equal(
+    fake.calls.some((call) => call.op === "decide"),
+    false,
+  );
+});
+
 test("approve refuses a session that is not waiting for approval", async () => {
   for (const pendingList of [
     [],
@@ -1041,6 +1064,25 @@ test(
       ]);
       assert.equal(code, expected, JSON.stringify(later));
       assert.equal(fake.calls.filter((call) => call.op === "decide").length, expected === 0 ? 1 : 0);
+    }
+    // A held y whose keyboard waits 1.2 s before repeating, pressed while the form loads, never approves.
+    {
+      const slow = new FakeClient();
+      slow.pendingList = [
+        { session: "s000001", status: "needs-approval", summary: "click Submit application" },
+      ];
+      let release: (() => void) | undefined;
+      slow.lookHold = new Promise((resolve) => {
+        release = resolve;
+      });
+      setTimeout(() => release?.(), 600);
+      const repeats = Array.from({ length: 20 }, (): [number, string] => [33, "y"]);
+      const { code } = await approveWith(slow, [[200, "y"], [1_200, "y"], ...repeats]);
+      assert.equal(code, 3);
+      assert.equal(
+        slow.calls.some((call) => call.op === "decide"),
+        false,
+      );
     }
     // A held y that starts before the question never approves.
     const fake = new FakeClient();

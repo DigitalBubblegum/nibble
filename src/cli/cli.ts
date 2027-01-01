@@ -344,7 +344,12 @@ export class Cli {
       let answer: string;
       let item: Waiting | undefined;
       try {
-        item = await Cli.showApproval(io, client, session);
+        const shown = await Promise.race([Cli.showApproval(io, client, session), keys.interrupted]);
+        if (shown === "interrupted") {
+          io.stdout.write("\nNot approved. The session is still waiting.\n");
+          return 3;
+        }
+        item = shown;
         answer = await keys.ask("Approve? Press y to approve, any other key to stop. ");
       } finally {
         keys.close();
@@ -542,7 +547,7 @@ export class Cli {
       if (followed) return;
       const wait = at + REPEAT_MS - performance.now();
       if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-      if (lastKeyAt > at) return;
+      if (isDone() || lastKeyAt > at) return;
       if (!(await Cli.stillWaiting(client, session, item.status, item.summary))) {
         io.stdout.write("That session is no longer waiting.\n");
         await acted();
@@ -643,22 +648,48 @@ export class Cli {
   /**
    * Starts reading single keys in raw mode at once, so keys typed early are seen and dropped.
    * `ask` writes the question and resolves with the first key pressed at least REPEAT_MS after it,
-   * with no other key in the QUIET_MS before it; "" when input ends.
+   * with no other key in the QUIET_MS before it and none in the REPEAT_MS after it, so a held key
+   * never answers; "" when input ends. Ctrl+C stops at once, also while the form loads (`interrupted`).
    */
-  private static keyAnswer(io: CliIo): { ask: (question: string) => Promise<string>; close: () => void } {
+  private static keyAnswer(io: CliIo): {
+    ask: (question: string) => Promise<string>;
+    interrupted: Promise<"interrupted">;
+    close: () => void;
+  } {
     const stdin = io.stdin;
     stdin.setRawMode?.(true);
     let askedAt = Infinity;
     let lastKeyAt = -Infinity;
     let ended = false;
     let answer: ((key: string) => void) | undefined;
+    let pending: NodeJS.Timeout | undefined;
+    let interrupt: () => void = () => undefined;
+    const interrupted = new Promise<"interrupted">((resolve) => {
+      interrupt = () => {
+        resolve("interrupted");
+      };
+    });
     const onData = (chunk: string | Buffer): void => {
       const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
       const at = performance.now();
       const gap = at - lastKeyAt;
       lastKeyAt = at;
-      if (answer === undefined || at < askedAt + REPEAT_MS || gap < QUIET_MS || text.length !== 1) return;
-      answer(text);
+      // Any key cancels a key still waiting to be confirmed: together they are a held key.
+      if (pending !== undefined) {
+        clearTimeout(pending);
+        pending = undefined;
+      }
+      if (text.includes("\u0003")) {
+        interrupt();
+        answer?.("\u0003");
+        return;
+      }
+      const respond = answer;
+      if (respond === undefined || at < askedAt + REPEAT_MS || gap < QUIET_MS || text.length !== 1) return;
+      pending = setTimeout(() => {
+        pending = undefined;
+        respond(text);
+      }, REPEAT_MS);
     };
     const onEnd = (): void => {
       ended = true;
@@ -675,7 +706,9 @@ export class Cli {
           answer = resolve;
           if (ended) resolve("");
         }),
+      interrupted,
       close: () => {
+        if (pending !== undefined) clearTimeout(pending);
         stdin.removeListener("data", onData);
         stdin.removeListener("end", onEnd);
         stdin.pause();
