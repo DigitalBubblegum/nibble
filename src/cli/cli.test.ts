@@ -194,6 +194,43 @@ function spawnCli(
   });
 }
 
+/** Playwright's browser folder for this platform, from the real HOME, so a test that sets HOME still finds Chromium. */
+function playwrightBrowsersPath(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const set = env["PLAYWRIGHT_BROWSERS_PATH"];
+  if (set !== undefined && set !== "") return set;
+  const home = env["HOME"] ?? homedir();
+  if (platform === "darwin") return join(home, "Library", "Caches", "ms-playwright");
+  if (platform === "win32") {
+    const local = env["LOCALAPPDATA"];
+    return join(
+      local !== undefined && local !== "" ? local : join(home, "AppData", "Local"),
+      "ms-playwright",
+    );
+  }
+  const xdg = env["XDG_CACHE_HOME"];
+  if (xdg !== undefined && xdg !== "") return join(xdg, "ms-playwright");
+  return join(home, ".cache", "ms-playwright");
+}
+
+test("the job-form test looks for Chromium in each platform's own Playwright folder", () => {
+  assert.equal(
+    playwrightBrowsersPath({ HOME: "/Users/runner" }, "darwin"),
+    "/Users/runner/Library/Caches/ms-playwright",
+  );
+  assert.equal(
+    playwrightBrowsersPath({ HOME: "/home/runner" }, "linux"),
+    "/home/runner/.cache/ms-playwright",
+  );
+  assert.equal(
+    playwrightBrowsersPath({ HOME: "/home/runner", XDG_CACHE_HOME: "/var/cache" }, "linux"),
+    "/var/cache/ms-playwright",
+  );
+  assert.equal(playwrightBrowsersPath({ PLAYWRIGHT_BROWSERS_PATH: "/opt/pw" }, "darwin"), "/opt/pw");
+});
+
 function refOf(text: string, label: string): string {
   for (const line of text.split("\n")) {
     const match = /^(?:\+ )?(e\d+) \S+ "([^"]*)"/.exec(line);
@@ -1229,8 +1266,7 @@ test(
     const env = {
       HOME: home,
       NIBBLE_RUNTIME_DIR: runtime,
-      PLAYWRIGHT_BROWSERS_PATH:
-        process.env["PLAYWRIGHT_BROWSERS_PATH"] ?? join(homedir(), ".cache", "ms-playwright"),
+      PLAYWRIGHT_BROWSERS_PATH: playwrightBrowsersPath(),
     };
     const cli = (args: string[], stdin?: string) =>
       spawnCli(args, { env, timeoutMs: 60_000, ...(stdin === undefined ? {} : { stdin }) });
