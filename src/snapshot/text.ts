@@ -270,10 +270,8 @@ const PATH_AFTER_PAREN = /[A-Za-z\d/?#=&%_~(-]/;
  * "](" that closes the link also ends the URL.
  */
 function bareUrlEnd(text: string, start: number, destEnd: DestEndFinder | undefined): number {
-  const hostStart = text.indexOf("//", start);
   let end = start;
   let depth = 0;
-  let pastHost = false;
   while (end < text.length) {
     const char = text.charAt(end);
     const next = text.charAt(end + 1);
@@ -286,10 +284,7 @@ function bareUrlEnd(text: string, start: number, destEnd: DestEndFinder | undefi
     }
     if (closesLinkText(text, end, destEnd)) break;
     if (/\s/.test(char)) break;
-    if (char === "<" || char === ">" || char === '"' || char === "`") break;
-    // A "[" after the host starts a markdown link or image glued to this URL, not more path.
-    if (char === "[" && pastHost) break;
-    if (char === "/" && end > hostStart + 1) pastHost = true;
+    if (char === "<" || char === ">" || char === '"') break;
     if (char === ")" && depth === 0 && !PATH_AFTER_PAREN.test(next)) break;
     if (char === "(") depth += 1;
     if (char === ")") depth = Math.max(0, depth - 1);

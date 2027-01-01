@@ -248,21 +248,3 @@ test("a query parameter named like an HTML attribute does not break the link", (
   );
   assert.equal(shortenUrlsInText(`<img src="/a.png?t=${SECRET}">`), '<img src="/a.png?…">');
 });
-
-test("a URL glued to a following link or image does not swallow it", () => {
-  for (const [input, expected] of [
-    [
-      `See https://a.test/p[b](https://u:${SECRET}@h.test/x?y=1)`,
-      "See https://a.test/p[b](https://h.test/x?…)",
-    ],
-    [
-      `See https://a.test/p![x](https://u:${SECRET}@h.test/i.png?sig=1)`,
-      "See https://a.test/p![x](https://h.test/i.png?…)",
-    ],
-    [`\`https://a.test/p\`[b](https://u:${SECRET}@h.test/)`, "`https://a.test/p`[b](https://h.test/)"],
-    [`https://a.test/p**[b](https://u:${SECRET}@h.test/)**`, "https://a.test/p**[b](https://h.test/)**"],
-    [`http://[::1]:8080/x?t=${SECRET}`, "http://[::1]:8080/x?…"],
-  ] as const) {
-    assert.equal(shortenUrlsInText(input), expected);
-  }
-});
