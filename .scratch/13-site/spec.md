@@ -13,7 +13,7 @@ A visitor understands what Nibble does, believes the number and can try it withi
 - In order: what it does in one sentence, the side-by-side demo, results for all arms, installation, how to repeat the benchmark, limits.
 - The demo is a recording of the same job form completed with screenshots and with Nibble, both with running token counts from real runs. State the playback speed. It uses the fixture form and an invented applicant.
 - The README covers the same points briefly, plus rules, approvals and the security limits in `OVERVIEW.md`.
-- Draft posts for X and LinkedIn in `site/posts.md`. The owner edits and publishes them.
+- Draft posts for X and LinkedIn are kept outside the repository, with the owner, who edits and publishes them.
 
 ## Must not
 
