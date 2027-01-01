@@ -223,6 +223,24 @@ function liveKeys(io: CliIo): PassThrough & { isTTY?: boolean; rawModes: boolean
   return keys;
 }
 
+/** Runs `approve s000001` in a fake terminal, pressing each key after its delay, then ends input. */
+async function approveWith(
+  fake: FakeClient,
+  steps: [number, string][],
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  const io = ioFor(fake, { tty: true });
+  const keys = liveKeys(io);
+  const approving = Cli.run(["approve", "s000001"], io);
+  for (const [wait, key] of steps) {
+    await delay(wait);
+    keys.write(key);
+  }
+  await delay(400);
+  keys.end();
+  const code = await approving;
+  return { code, stdout: io.out.text(), stderr: io.err.text() };
+}
+
 test("--help documents every command", async () => {
   const fake = new FakeClient();
   const { code, stdout, stderr } = await run(["--help"], fake);
@@ -434,9 +452,9 @@ test("approve shows the site, the action and the form values first", async () =>
   fake.pendingList = [{ session: "s000001", status: "needs-approval", summary: "click Submit application" }];
   fake.lookText = '# Apply\nhttp://fixture.test/job-form · browser\ne1 text "First name" = Ada';
   fake.result = { session: "s000001", status: "ready", text: "Approved." };
-  const { code, stdout } = await run(["approve", "s000001"], fake, { tty: true, stdin: "y\n" });
+  const { code, stdout } = await approveWith(fake, [[400, "y"]]);
   assert.equal(code, 0);
-  assert.match(stdout, /Approve\? \[y\/N\]/);
+  assert.match(stdout, /Press y to approve/);
   assert.match(stdout, /fixture\.test/);
   assert.match(stdout, /Submit application/);
   assert.match(stdout, /Ada/);
@@ -454,7 +472,7 @@ test("a long form shows all fields on the approval screen", async () => {
     e7: 'e8 text "Last field" = Bea\ne9 password "Password" = ••••',
   };
   fake.result = { session: "s000001", status: "ready", text: "Approved." };
-  const { code, stdout } = await run(["approve", "s000001"], fake, { tty: true, stdin: "y\n" });
+  const { code, stdout } = await approveWith(fake, [[400, "y"]]);
   assert.equal(code, 0);
   assert.match(stdout, /Ada/);
   assert.match(stdout, /Last field/);
@@ -468,12 +486,13 @@ test("a long form shows all fields on the approval screen", async () => {
 });
 
 test("approve waits for y after showing the form, and anything else leaves the session waiting", async () => {
-  for (const answer of ["n\n", "\n", ""]) {
+  for (const steps of [[[400, "n"]], [[400, "\r"]], [[400, "\u0003"]], []] as [number, string][][]) {
     const fake = new FakeClient();
     fake.pendingList = [
       { session: "s000001", status: "needs-approval", summary: "click Submit application" },
     ];
-    const { code, stdout } = await run(["approve", "s000001"], fake, { tty: true, stdin: answer });
+    const { code, stdout } = await approveWith(fake, steps);
+    const answer = steps;
     assert.equal(code, 3, JSON.stringify(answer));
     assert.match(stdout, /Ada/);
     assert.match(stdout, /still waiting/);
@@ -487,14 +506,12 @@ test("approve waits for y after showing the form, and anything else leaves the s
 test("approve does not approve when the held action changed while the owner was reading", async () => {
   const fake = new FakeClient();
   fake.pendingList = [{ session: "s000001", status: "needs-approval", summary: "click Submit application" }];
-  const io = ioFor(fake, { tty: true });
-  io.readLine = () => {
+  setTimeout(() => {
     fake.pendingList = [{ session: "s000001", status: "needs-approval", summary: "click Delete account" }];
-    return Promise.resolve("y");
-  };
-  const code = await Cli.run(["approve", "s000001"], io);
+  }, 200);
+  const { code, stderr } = await approveWith(fake, [[400, "y"]]);
   assert.equal(code, 1);
-  assert.match(io.err.text(), /no longer waiting/);
+  assert.match(stderr, /no longer waiting/);
   assert.equal(
     fake.calls.some((call) => call.op === "decide"),
     false,
@@ -541,7 +558,7 @@ test("watch prints waiting sessions and approves with one key", async () => {
   try {
     await delay(700);
     keys.write("a");
-    await delay(150);
+    await delay(500);
   } finally {
     keys.write("q");
   }
@@ -568,9 +585,9 @@ test("watch with two waiting sessions, press n, then approve, and the second ses
   try {
     await delay(700);
     keys.write("n");
-    await delay(700);
+    await delay(1_100);
     keys.write("a");
-    await delay(100);
+    await delay(500);
   } finally {
     keys.write("q");
   }
@@ -800,9 +817,9 @@ test(
     try {
       await delay(700);
       keys.write("a");
-      await delay(700);
+      await delay(1_100);
       keys.write("a");
-      await delay(300);
+      await delay(500);
     } finally {
       keys.write("q");
     }
@@ -847,7 +864,7 @@ test(
 );
 
 test(
-  "watch drops keys typed ahead, so aa approves only the session whose form was shown",
+  "watch drops keys typed ahead, so aa never approves the next session",
   {
     timeout: 10_000,
   },
@@ -864,13 +881,15 @@ test(
     try {
       await delay(700);
       keys.write("aa");
-      await delay(300);
+      await delay(500);
     } finally {
       keys.write("q");
     }
     assert.equal(await watching, 0);
-    const decided = fake.calls.filter((call) => call.op === "decide").map((call) => call.input);
-    assert.deepEqual(decided, [{ session: "s000001", approve: true }]);
+    assert.equal(
+      fake.calls.some((call) => call.op === "decide"),
+      false,
+    );
   },
 );
 
@@ -900,7 +919,13 @@ test("watch quits on q even while the daemon is not answering", { timeout: 10_00
 });
 
 test("watch: a double press or a held key approves at most one session", { timeout: 15_000 }, async () => {
-  for (const gaps of [[100], Array.from({ length: 40 }, () => 33)]) {
+  const held = (first: number, every: number, count: number): number[] => [
+    first,
+    ...Array.from({ length: count }, () => every),
+  ];
+  // A double press, a key repeating at once, and keyboards that wait 660 ms (the X11 default) or
+  // 1 s before repeating, at 25 or 10 repeats a second.
+  for (const gaps of [[100], held(33, 33, 40), held(660, 40, 15), held(1_000, 100, 8)]) {
     const fake = new FakeClient();
     fake.pendingList = [
       { session: "s000001", status: "needs-approval", summary: "click Submit application" },
@@ -917,13 +942,18 @@ test("watch: a double press or a held key approves at most one session", { timeo
         await delay(gap);
         keys.write("a");
       }
-      await delay(300);
+      await delay(500);
     } finally {
       keys.write("q");
     }
     assert.equal(await watching, 0);
     const decided = fake.calls.filter((call) => call.op === "decide").map((call) => call.input);
-    assert.deepEqual(decided, [{ session: "s000001", approve: true }], JSON.stringify(gaps.length));
+    assert.equal(decided.length <= 1, true, JSON.stringify(gaps));
+    assert.equal(
+      decided.some((input) => JSON.stringify(input).includes("s000002")),
+      false,
+      JSON.stringify(gaps),
+    );
   }
 });
 
@@ -984,18 +1014,51 @@ test("approve refuses a session that is not waiting for approval", async () => {
   }
 });
 
-test("the approve answer ignores lines typed before the question", async () => {
-  const early = new PassThrough();
-  early.write("y\n");
-  const answer = Cli.readOneLine(early);
-  await delay(300);
-  early.write("n\n");
-  assert.equal(await answer, "n");
-
-  const only = new PassThrough();
-  only.end("y\n");
-  assert.equal(await Cli.readOneLine(only), "");
-});
+test(
+  "approve ignores keys typed before its question and keys right after another key",
+  {
+    timeout: 10_000,
+  },
+  async () => {
+    // y typed while the form loads, then a later key: the early y never counts.
+    for (const [later, expected] of [
+      ["\r", 3],
+      ["y", 0],
+    ] as const) {
+      const fake = new FakeClient();
+      fake.pendingList = [
+        { session: "s000001", status: "needs-approval", summary: "click Submit application" },
+      ];
+      fake.result = { session: "s000001", status: "ready", text: "Approved." };
+      let release: (() => void) | undefined;
+      fake.lookHold = new Promise((resolve) => {
+        release = resolve;
+      });
+      setTimeout(() => release?.(), 300);
+      const { code } = await approveWith(fake, [
+        [100, "y"],
+        [1_200, later],
+      ]);
+      assert.equal(code, expected, JSON.stringify(later));
+      assert.equal(fake.calls.filter((call) => call.op === "decide").length, expected === 0 ? 1 : 0);
+    }
+    // A held y that starts before the question never approves.
+    const fake = new FakeClient();
+    fake.pendingList = [
+      { session: "s000001", status: "needs-approval", summary: "click Submit application" },
+    ];
+    const held: [number, string][] = [
+      [0, "y"],
+      ...Array.from({ length: 30 }, (): [number, string] => [40, "y"]),
+    ];
+    const { code } = await approveWith(fake, held);
+    assert.equal(code, 3);
+    assert.equal(
+      fake.calls.some((call) => call.op === "decide"),
+      false,
+    );
+  },
+);
 
 test("JSON output escapes DEL and C1 controls and page text drops bidi controls", () => {
   const value = { text: "a\u009b31m\u007fb\u001b" };

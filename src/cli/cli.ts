@@ -25,8 +25,10 @@ class UsageError extends Error {}
 
 /** In watch, an action key counts only this long after the screen it acts on appeared. */
 const SETTLE_MS = 500;
-/** In watch, a key this soon after the previous one is a repeat or a double press, and never acts. */
+/** A key this soon after the previous one is a repeat or a double press: it never acts, and it cancels the key before it. */
 const REPEAT_MS = 250;
+/** An action key counts only after this long with no other key, so a held key acts at most once. */
+const QUIET_MS = 1000;
 
 /** A session waiting for the owner, as `pending` lists it. */
 type Waiting = { session: string; status: "needs-approval" | "blocked"; summary: string };
@@ -337,10 +339,18 @@ export class Cli {
         io.stderr.write("That session is not waiting for approval.\n");
         return 1;
       }
-      const item = await Cli.showApproval(io, client, session);
-      io.stdout.write("Approve? [y/N] ");
-      const answer = (await io.readLine()).trim().toLowerCase();
-      if (answer !== "y" && answer !== "yes") {
+      // Keys are read from now on, so anything typed before the question is seen and dropped.
+      const keys = Cli.keyAnswer(io);
+      let answer: string;
+      let item: Waiting | undefined;
+      try {
+        item = await Cli.showApproval(io, client, session);
+        answer = await keys.ask("Approve? Press y to approve, any other key to stop. ");
+      } finally {
+        keys.close();
+      }
+      io.stdout.write(`${answer === "y" || answer === "Y" ? "y" : ""}\n`);
+      if (answer !== "y" && answer !== "Y") {
         io.stdout.write("Not approved. The session is still waiting.\n");
         return 3;
       }
@@ -487,7 +497,9 @@ export class Cli {
         resolve("stop");
       };
     });
-    const handle = async (key: string, at: number, repeat: boolean): Promise<void> => {
+    let lastKeyAt = -Infinity;
+    /** `gap` is the time since the key before; `followed` means another key came in the same read. */
+    const handle = async (key: string, at: number, gap: number, followed: boolean): Promise<void> => {
       if (at < actedAt) return;
       if (key === "n" && waiting.length > 0) {
         selected = (selected + 1) % waiting.length;
@@ -503,7 +515,13 @@ export class Cli {
         (key === "a" && item.status === "needs-approval") ||
         (key === "d" && item.status === "needs-approval") ||
         (key === "t" && item.status === "blocked");
-      if (!wanted || repeat) return;
+      if (!wanted) return;
+      if (gap < QUIET_MS) {
+        // A repeat of a held key stays silent; a deliberate press too soon after another key gets a hint.
+        if (gap >= REPEAT_MS)
+          io.stdout.write(`Wait a second without pressing keys, then press ${key} again.\n`);
+        return;
+      }
       if (at < selectedAt) {
         io.stdout.write("The selection changed. Press the key again.\n");
         return;
@@ -520,6 +538,11 @@ export class Cli {
         io.stdout.write(`Read the screen, then press ${key} again.\n`);
         return;
       }
+      // A key followed at once by another is the start of a held key or a double press: it never acts.
+      if (followed) return;
+      const wait = at + REPEAT_MS - performance.now();
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      if (lastKeyAt > at) return;
       if (!(await Cli.stillWaiting(client, session, item.status, item.summary))) {
         io.stdout.write("That session is no longer waiting.\n");
         await acted();
@@ -535,9 +558,8 @@ export class Cli {
       await acted();
     };
     // Keys are stamped when they arrive. q and Ctrl+C stop at once, even while a call is waiting.
-    const chunks: { text: string; at: number; repeat: boolean }[] = [];
+    const chunks: { text: string; at: number; gap: number }[] = [];
     let wake: (() => void) | undefined;
-    let lastKeyAt = -Infinity;
     const onData = (chunk: string | Buffer): void => {
       const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
       if (text.includes("q") || text.includes("\u0003")) {
@@ -545,7 +567,7 @@ export class Cli {
         return;
       }
       const at = performance.now();
-      chunks.push({ text, at, repeat: at - lastKeyAt < REPEAT_MS });
+      chunks.push({ text, at, gap: at - lastKeyAt });
       lastKeyAt = at;
       wake?.();
     };
@@ -588,13 +610,13 @@ export class Cli {
           wake = undefined;
           continue;
         }
-        // Every key after the first in one read is a repeat, so "aa" acts at most once.
-        let repeat = next.repeat;
-        for (const key of next.text) {
+        // Keys after the first in one read come with no gap, so "aa" never acts.
+        const keysRead = Array.from(next.text);
+        for (const [index, key] of keysRead.entries()) {
           if (isDone()) break;
-          const isRepeat = repeat;
-          await Promise.race([serial(() => handle(key, next.at, isRepeat)), stopped]);
-          repeat = true;
+          const gap = index === 0 ? next.gap : 0;
+          const followed = index < keysRead.length - 1;
+          await Promise.race([serial(() => handle(key, next.at, gap, followed)), stopped]);
         }
       }
       if (failure !== undefined) throw failure;
@@ -604,9 +626,62 @@ export class Cli {
       io.stdin.removeListener("data", onData);
       io.stdin.removeListener("end", onEnd);
       io.stdin.pause();
-      io.stdin.setRawMode?.(false);
+      Cli.cookedMode(io);
       await client.close();
     }
+  }
+
+  /** Turns raw mode off; a terminal that has hung up can throw here, and cleanup must still finish. */
+  private static cookedMode(io: CliIo): void {
+    try {
+      io.stdin.setRawMode?.(false);
+    } catch {
+      // The terminal is gone, so there is nothing to restore.
+    }
+  }
+
+  /**
+   * Starts reading single keys in raw mode at once, so keys typed early are seen and dropped.
+   * `ask` writes the question and resolves with the first key pressed at least REPEAT_MS after it,
+   * with no other key in the QUIET_MS before it; "" when input ends.
+   */
+  private static keyAnswer(io: CliIo): { ask: (question: string) => Promise<string>; close: () => void } {
+    const stdin = io.stdin;
+    stdin.setRawMode?.(true);
+    let askedAt = Infinity;
+    let lastKeyAt = -Infinity;
+    let ended = false;
+    let answer: ((key: string) => void) | undefined;
+    const onData = (chunk: string | Buffer): void => {
+      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      const at = performance.now();
+      const gap = at - lastKeyAt;
+      lastKeyAt = at;
+      if (answer === undefined || at < askedAt + REPEAT_MS || gap < QUIET_MS || text.length !== 1) return;
+      answer(text);
+    };
+    const onEnd = (): void => {
+      ended = true;
+      answer?.("");
+    };
+    stdin.on("data", onData);
+    stdin.on("end", onEnd);
+    stdin.resume();
+    return {
+      ask: (question) =>
+        new Promise((resolve) => {
+          io.stdout.write(question);
+          askedAt = performance.now();
+          answer = resolve;
+          if (ended) resolve("");
+        }),
+      close: () => {
+        stdin.removeListener("data", onData);
+        stdin.removeListener("end", onEnd);
+        stdin.pause();
+        Cli.cookedMode(io);
+      },
+    };
   }
 
   private static async stillWaiting(
@@ -727,14 +802,10 @@ export class Cli {
     return Buffer.concat(chunks).toString("utf8");
   }
 
-  /** Lines already typed when reading starts arrive at once and are dropped, so only an answer typed after the question counts. */
-  static async readOneLine(stream: NodeJS.ReadableStream, ignoreMs = 250): Promise<string> {
+  private static async readOneLine(stream: NodeJS.ReadableStream): Promise<string> {
     const reader = createInterface({ input: stream });
-    const start = performance.now();
     try {
-      for await (const line of reader) {
-        if (performance.now() - start >= ignoreMs) return line;
-      }
+      for await (const line of reader) return line;
       return "";
     } finally {
       reader.close();
