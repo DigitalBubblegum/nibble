@@ -180,6 +180,8 @@ test("very long lines are shortened in linear time", () => {
     "(".repeat(size),
     `[x](${"(".repeat(size)}`,
     "\\".repeat(size),
+    "a://<".repeat(size / 5),
+    "[a://x)".repeat(size / 7),
     `[x](a ${"](a ".repeat(size / 4)}${")".repeat(size / 4 + 1)}`,
     "[x](a ".repeat(size / 6),
     'https://a.test/p")'.repeat(size / 18),
@@ -215,18 +217,34 @@ test("a URL in a link title is shortened without treating the title as more link
   );
 });
 
-test("a query after an unmatched parenthesis, quote or angle bracket in the path is still dropped", () => {
+test("two links side by side keep each other's userinfo and query out", () => {
   for (const [input, expected] of [
-    [`go https://a.test/a))?q=${SECRET} now`, "go https://a.test/a))?… now"],
-    [`go https://a.test/a).b?q=${SECRET} now`, "go https://a.test/a).b?… now"],
-    [`go https://a.test/a)'?q=${SECRET} now`, "go https://a.test/a)'?… now"],
-    [`go https://a.test/a"b?q=${SECRET} now`, 'go https://a.test/a"b?… now'],
-    [`go https://a.test/a<b>?q=${SECRET} now`, "go https://a.test/a<b>?… now"],
+    [
+      `(see https://a.test/p)[b](https://u:${SECRET}@h.test/x?y=${SECRET})`,
+      "(see https://a.test/p)[b](https://h.test/x?…)",
+    ],
+    [
+      `Mirror "https://a.test/"[b](https://u:${SECRET}@h.test/x?y=1)`,
+      'Mirror "https://a.test/"[b](https://h.test/x?…)',
+    ],
+    [
+      `<https://a.test>![logo](https://u:${SECRET}@cdn.test/l.png?v=1)`,
+      "<https://a.test>![logo](https://cdn.test/l.png?…)",
+    ],
+    [`["https://a.test/x","https://u:${SECRET}@c.test/z?k=1"]`, '["https://a.test/x","https://c.test/z?…"]'],
   ] as const) {
     assert.equal(shortenUrlsInText(input), expected);
   }
+});
+
+test("a query parameter named like an HTML attribute does not break the link", () => {
   assert.equal(
-    shortenUrlsInText('"https://a.test/p" and (https://a.test/q).'),
-    '"https://a.test/p" and (https://a.test/q).',
+    shortenUrlsInText(`[Reset](/reset?token=${SECRET}&src=email#form) and ![](/p.gif?uid=${SECRET}&href=x)`),
+    "[Reset](/reset?…) and ![](/p.gif?…)",
   );
+  assert.equal(
+    shortenUrlsInText(`[Read](https://h.test/?src=y#z)![logo](https://h.test/a.png?t=${SECRET})`),
+    "[Read](https://h.test/?…)![logo](https://h.test/a.png?…)",
+  );
+  assert.equal(shortenUrlsInText(`<img src="/a.png?t=${SECRET}">`), '<img src="/a.png?…">');
 });

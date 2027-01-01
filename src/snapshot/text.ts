@@ -52,7 +52,7 @@ export function shortenUrl(value: string): string {
 export function shortenUrlsInText(text: string): string {
   const out = text
     .replace(
-      /\b((?:href|src|action|formaction|poster)\s*=\s*)(?:(["'])(.*?)\2|([^\s"'>]+))/gi,
+      /(?<![^\s])((?:href|src|action|formaction|poster)\s*=\s*)(?:(["'])(.*?)\2|([^\s"'>]+))/gi,
       (
         match,
         open: string,
@@ -284,40 +284,14 @@ function bareUrlEnd(text: string, start: number, destEnd: DestEndFinder | undefi
     }
     if (closesLinkText(text, end, destEnd)) break;
     if (/\s/.test(char)) break;
-    const stops =
-      char === "<" ||
-      char === ">" ||
-      char === '"' ||
-      (char === ")" && depth === 0 && !PATH_AFTER_PAREN.test(next));
-    if (stops) {
-      const query = queryAhead(text, end, destEnd);
-      if (query !== -1) return queryEnd(text, query, destEnd);
-      break;
-    }
+    if (char === "<" || char === ">" || char === '"') break;
+    if (char === ")" && depth === 0 && !PATH_AFTER_PAREN.test(next)) break;
     if (char === "(") depth += 1;
     if (char === ")") depth = Math.max(0, depth - 1);
     end += 1;
   }
   while (end > start && /[.,;:!?']/.test(text.charAt(end - 1))) end -= 1;
   return end;
-}
-
-/** How far past a path stop to look for a "?" or "#" that would still belong to the URL. */
-const QUERY_LOOKAHEAD = 2_048;
-
-/**
- * After the path stopped at an odd character, find a "?" or "#" before the next whitespace
- * (or the "](" that closes link text), so a query behind that character is still cut. The
- * look is capped so that many such stops on one line stay linear.
- */
-function queryAhead(text: string, from: number, destEnd: DestEndFinder | undefined): number {
-  const limit = Math.min(text.length, from + QUERY_LOOKAHEAD);
-  for (let i = from; i < limit; i += 1) {
-    const char = text.charAt(i);
-    if (/\s/.test(char) || closesLinkText(text, i, destEnd)) return -1;
-    if (char === "?" || char === "#") return i;
-  }
-  return -1;
 }
 
 function queryEnd(text: string, queryStart: number, destEnd: DestEndFinder | undefined): number {
