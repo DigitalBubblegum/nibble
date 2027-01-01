@@ -23,6 +23,11 @@ export interface CliIo {
 
 class UsageError extends Error {}
 
+/** In watch, an action key counts only this long after the screen it acts on appeared. */
+const SETTLE_MS = 500;
+/** In watch, a key this soon after the previous one is a repeat or a double press, and never acts. */
+const REPEAT_MS = 250;
+
 /** A session waiting for the owner, as `pending` lists it. */
 type Waiting = { session: string; status: "needs-approval" | "blocked"; summary: string };
 
@@ -327,6 +332,11 @@ export class Cli {
   ): Promise<number> {
     const session = Cli.need(parsed.positionals[0], "Pass the session to decide.");
     if (approve) {
+      const waiting = (await client.owner.pending()).find((entry) => entry.session === session);
+      if (waiting?.status !== "needs-approval") {
+        io.stderr.write("That session is not waiting for approval.\n");
+        return 1;
+      }
       const item = await Cli.showApproval(io, client, session);
       io.stdout.write("Approve? [y/N] ");
       const answer = (await io.readLine()).trim().toLowerCase();
@@ -334,7 +344,7 @@ export class Cli {
         io.stdout.write("Not approved. The session is still waiting.\n");
         return 3;
       }
-      if (item !== undefined && !(await Cli.stillWaiting(client, session, item.status, item.summary))) {
+      if (item === undefined || !(await Cli.stillWaiting(client, session, item.status, item.summary))) {
         io.stderr.write("That session is no longer waiting.\n");
         return 1;
       }
@@ -434,7 +444,7 @@ export class Cli {
       const key = JSON.stringify([waiting, selected]);
       if (!force && key === shownKey) return;
       shownKey = key;
-      if (json) io.stdout.write(`${JSON.stringify(waiting)}\n`);
+      if (json) io.stdout.write(`${Text.json(waiting)}\n`);
       else if (waiting.length === 0) io.stdout.write("No sessions waiting.\n");
       else {
         for (const [index, item] of waiting.entries()) {
@@ -468,7 +478,7 @@ export class Cli {
     };
     let failure: Error | undefined;
     // An object, so the checks below see changes made by the key and poll callbacks.
-    const state = { done: false, ended: false };
+    const state = { done: false };
     const isDone = (): boolean => state.done;
     let stop: () => void = () => undefined;
     const stopped = new Promise<"stop">((resolve) => {
@@ -477,7 +487,7 @@ export class Cli {
         resolve("stop");
       };
     });
-    const handle = async (key: string, at: number): Promise<void> => {
+    const handle = async (key: string, at: number, repeat: boolean): Promise<void> => {
       if (at < actedAt) return;
       if (key === "n" && waiting.length > 0) {
         selected = (selected + 1) % waiting.length;
@@ -493,14 +503,21 @@ export class Cli {
         (key === "a" && item.status === "needs-approval") ||
         (key === "d" && item.status === "needs-approval") ||
         (key === "t" && item.status === "blocked");
-      if (!wanted) return;
+      if (!wanted || repeat) return;
       if (at < selectedAt) {
         io.stdout.write("The selection changed. Press the key again.\n");
         return;
       }
-      if (key === "a" && (keyOf(item) !== detailsKey || at < detailsAt)) {
-        if (keyOf(item) !== detailsKey) await details(item);
-        io.stdout.write("Press a again to approve.\n");
+      const decides = key === "a" || key === "d";
+      if (decides && keyOf(item) !== detailsKey) {
+        await details(item);
+        io.stdout.write(`Press ${key} again to ${key === "a" ? "approve" : "deny"}.\n`);
+        return;
+      }
+      // The owner needs a moment to read what changed before a key can act on it.
+      const shownAt = Math.max(actedAt, selectedAt, decides ? detailsAt : 0);
+      if (at < shownAt + SETTLE_MS) {
+        io.stdout.write(`Read the screen, then press ${key} again.\n`);
         return;
       }
       if (!(await Cli.stillWaiting(client, session, item.status, item.summary))) {
@@ -518,21 +535,23 @@ export class Cli {
       await acted();
     };
     // Keys are stamped when they arrive. q and Ctrl+C stop at once, even while a call is waiting.
-    const chunks: { text: string; at: number }[] = [];
+    const chunks: { text: string; at: number; repeat: boolean }[] = [];
     let wake: (() => void) | undefined;
+    let lastKeyAt = -Infinity;
     const onData = (chunk: string | Buffer): void => {
       const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
       if (text.includes("q") || text.includes("\u0003")) {
         stop();
         return;
       }
-      chunks.push({ text, at: performance.now() });
+      const at = performance.now();
+      chunks.push({ text, at, repeat: at - lastKeyAt < REPEAT_MS });
+      lastKeyAt = at;
       wake?.();
     };
-    // When input ends, the keys already typed still run, then watch stops.
+    // When input ends, watch stops at once, even while a daemon call is waiting.
     const onEnd = (): void => {
-      state.ended = true;
-      wake?.();
+      stop();
     };
     let timer: NodeJS.Timeout | undefined;
     let polling = false;
@@ -560,7 +579,6 @@ export class Cli {
       while (!isDone()) {
         const next = chunks.shift();
         if (next === undefined) {
-          if (state.ended) break;
           await Promise.race([
             new Promise<void>((resolve) => {
               wake = resolve;
@@ -570,9 +588,13 @@ export class Cli {
           wake = undefined;
           continue;
         }
+        // Every key after the first in one read is a repeat, so "aa" acts at most once.
+        let repeat = next.repeat;
         for (const key of next.text) {
           if (isDone()) break;
-          await Promise.race([serial(() => handle(key, next.at)), stopped]);
+          const isRepeat = repeat;
+          await Promise.race([serial(() => handle(key, next.at, isRepeat)), stopped]);
+          repeat = true;
         }
       }
       if (failure !== undefined) throw failure;
@@ -600,13 +622,13 @@ export class Cli {
   }
 
   private static printResult(io: CliIo, json: boolean, result: Result): number {
-    if (json) io.stdout.write(`${JSON.stringify(result)}\n`);
+    if (json) io.stdout.write(`${Text.json(result)}\n`);
     else io.stdout.write(Text.plain(`session ${result.session} ${result.status}\n${result.text}\n`));
     return Cli.exitFor(result.status);
   }
 
   private static printList<T>(io: CliIo, json: boolean, list: T[], line: (item: T) => string): number {
-    if (json) io.stdout.write(`${JSON.stringify(list)}\n`);
+    if (json) io.stdout.write(`${Text.json(list)}\n`);
     else if (list.length === 0) io.stdout.write("None.\n");
     else io.stdout.write(Text.plain(`${list.map(line).join("\n")}\n`));
     return 0;
@@ -705,10 +727,14 @@ export class Cli {
     return Buffer.concat(chunks).toString("utf8");
   }
 
-  private static async readOneLine(stream: NodeJS.ReadableStream): Promise<string> {
+  /** Lines already typed when reading starts arrive at once and are dropped, so only an answer typed after the question counts. */
+  static async readOneLine(stream: NodeJS.ReadableStream, ignoreMs = 250): Promise<string> {
     const reader = createInterface({ input: stream });
+    const start = performance.now();
     try {
-      for await (const line of reader) return line;
+      for await (const line of reader) {
+        if (performance.now() - start >= ignoreMs) return line;
+      }
       return "";
     } finally {
       reader.close();
@@ -719,6 +745,14 @@ export class Cli {
 /** Terminal-safe page text. */
 // eslint-disable-next-line @typescript-eslint/no-extraneous-class -- sanitizer grouped as a static helper
 export class Text {
+  /** JSON that decodes to the same value, with DEL and C1 controls escaped so no terminal acts on them. */
+  static json(value: unknown): string {
+    return JSON.stringify(value).replace(
+      /[\u007f-\u009f]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
+  }
+
   static plain(text: string): string {
     let result = "";
     let index = 0;
@@ -728,7 +762,11 @@ export class Text {
         index = Text.skipEscape(text, index);
         continue;
       }
-      if (code === 9 || code === 10 || (code >= 32 && code !== 127 && (code < 127 || code > 159))) {
+      const bidi = (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
+      if (
+        !bidi &&
+        (code === 9 || code === 10 || (code >= 32 && code !== 127 && (code < 127 || code > 159)))
+      ) {
         result += text.charAt(index);
       }
       index += 1;
@@ -739,6 +777,8 @@ export class Text {
   private static skipEscape(text: string, start: number): number {
     if (start + 1 >= text.length) return start + 1;
     const next = text.charCodeAt(start + 1);
+    // A lone ESC before a newline or another control drops only the ESC, so lines stay apart.
+    if (next < 32) return start + 1;
     if (next === 91) {
       const end = Text.csiEnd(text, start + 2);
       return end === -1 ? start + 2 : end;

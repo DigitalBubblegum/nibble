@@ -539,7 +539,7 @@ test("watch prints waiting sessions and approves with one key", async () => {
   const keys = liveKeys(io);
   const watching = Cli.run(["watch"], io);
   try {
-    await delay(150);
+    await delay(700);
     keys.write("a");
     await delay(150);
   } finally {
@@ -566,9 +566,9 @@ test("watch with two waiting sessions, press n, then approve, and the second ses
   const keys = liveKeys(io);
   const watching = Cli.run(["watch"], io);
   try {
-    await delay(100);
+    await delay(700);
     keys.write("n");
-    await delay(100);
+    await delay(700);
     keys.write("a");
     await delay(100);
   } finally {
@@ -611,7 +611,7 @@ test("watch: a key pressed while the first form loads does not approve", { timeo
     release?.();
     await delay(200);
     assert.match(io.out.text(), /First name.*Ada/);
-    assert.match(io.out.text(), /Press a again to approve/);
+    assert.match(io.out.text(), /press a again/i);
     assert.equal(
       fake.calls.some((call) => call.op === "decide"),
       false,
@@ -756,7 +756,7 @@ test(
     const keys = liveKeys(io);
     const watching = Cli.run(["watch"], io);
     try {
-      await delay(300);
+      await delay(700);
       assert.match(io.out.text(), /First name.*Ada/);
       assert.equal(
         fake.calls.some((call) => call.op === "decide"),
@@ -798,11 +798,11 @@ test(
     const keys = liveKeys(io);
     const watching = Cli.run(["watch"], io);
     try {
-      await delay(150);
+      await delay(700);
       keys.write("a");
-      await delay(150);
+      await delay(700);
       keys.write("a");
-      await delay(150);
+      await delay(300);
     } finally {
       keys.write("q");
     }
@@ -862,7 +862,7 @@ test(
     const keys = liveKeys(io);
     const watching = Cli.run(["watch"], io);
     try {
-      await delay(150);
+      await delay(700);
       keys.write("aa");
       await delay(300);
     } finally {
@@ -897,6 +897,117 @@ test("watch quits on q even while the daemon is not answering", { timeout: 10_00
   assert.equal(code, 0);
   assert.deepEqual(keys.rawModes, [true, false]);
   assert.equal(fake.closed, 1);
+});
+
+test("watch: a double press or a held key approves at most one session", { timeout: 15_000 }, async () => {
+  for (const gaps of [[100], Array.from({ length: 40 }, () => 33)]) {
+    const fake = new FakeClient();
+    fake.pendingList = [
+      { session: "s000001", status: "needs-approval", summary: "click Submit application" },
+      { session: "s000002", status: "needs-approval", summary: "click Pay now" },
+    ];
+    fake.result = { session: "s000001", status: "ready", text: "Approved." };
+    const io = ioFor(fake, { tty: true });
+    const keys = liveKeys(io);
+    const watching = Cli.run(["watch"], io);
+    try {
+      await delay(700);
+      keys.write("a");
+      for (const gap of gaps) {
+        await delay(gap);
+        keys.write("a");
+      }
+      await delay(300);
+    } finally {
+      keys.write("q");
+    }
+    assert.equal(await watching, 0);
+    const decided = fake.calls.filter((call) => call.op === "decide").map((call) => call.input);
+    assert.deepEqual(decided, [{ session: "s000001", approve: true }], JSON.stringify(gaps.length));
+  }
+});
+
+test("watch: d pressed before the form could be read does not deny", { timeout: 10_000 }, async () => {
+  const fake = new FakeClient();
+  fake.pendingList = [{ session: "s000001", status: "needs-approval", summary: "click Submit application" }];
+  const io = ioFor(fake, { tty: true });
+  const keys = liveKeys(io);
+  const watching = Cli.run(["watch"], io);
+  try {
+    await delay(100);
+    keys.write("d");
+    await delay(200);
+    assert.match(io.out.text(), /press d again/i);
+  } finally {
+    keys.write("q");
+  }
+  assert.equal(await watching, 0);
+  assert.equal(
+    fake.calls.some((call) => call.op === "decide"),
+    false,
+  );
+});
+
+test("watch stops at once when input ends while a daemon call is waiting", { timeout: 10_000 }, async () => {
+  const fake = new FakeClient();
+  fake.owner.pending = () => new Promise(() => undefined);
+  const io = ioFor(fake, { tty: true });
+  const keys = liveKeys(io);
+  const watching = Cli.run(["watch"], io);
+  await delay(200);
+  keys.end();
+  const code = await Promise.race([
+    watching,
+    delay(1_000).then(() => {
+      throw new Error("watch did not stop");
+    }),
+  ]);
+  assert.equal(code, 0);
+  assert.deepEqual(keys.rawModes, [true, false]);
+});
+
+test("approve refuses a session that is not waiting for approval", async () => {
+  for (const pendingList of [
+    [],
+    [{ session: "s000001", status: "blocked" as const, summary: "a CAPTCHA on fixture.test" }],
+  ]) {
+    const fake = new FakeClient();
+    fake.pendingList = pendingList;
+    const { code, stdout, stderr } = await run(["approve", "s000001"], fake, { tty: true, stdin: "y\n" });
+    assert.equal(code, 1);
+    assert.match(stderr, /not waiting for approval/);
+    assert.equal(stdout.includes("Approve?"), false);
+    assert.equal(
+      fake.calls.some((call) => call.op === "decide"),
+      false,
+    );
+  }
+});
+
+test("the approve answer ignores lines typed before the question", async () => {
+  const early = new PassThrough();
+  early.write("y\n");
+  const answer = Cli.readOneLine(early);
+  await delay(300);
+  early.write("n\n");
+  assert.equal(await answer, "n");
+
+  const only = new PassThrough();
+  only.end("y\n");
+  assert.equal(await Cli.readOneLine(only), "");
+});
+
+test("JSON output escapes DEL and C1 controls and page text drops bidi controls", () => {
+  const value = { text: "a\u009b31m\u007fb\u001b" };
+  const json = Text.json(value);
+  assert.deepEqual(JSON.parse(json), value);
+  const codes = Array.from({ length: json.length }, (_, index) => json.charCodeAt(index));
+  assert.equal(
+    codes.some((code) => code < 32 || (code >= 127 && code <= 159)),
+    false,
+  );
+  assert.equal(Text.plain("pay \u202etxt.exe\u2066 now"), "pay txt.exe now");
+  assert.equal(Text.plain("line one\u001b\nline two"), "line one\nline two");
 });
 
 test("a terminated escape string cannot hide the lines between its start and end", () => {
