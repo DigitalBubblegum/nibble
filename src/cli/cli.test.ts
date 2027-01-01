@@ -535,19 +535,23 @@ test("watch prints waiting sessions and approves with one key", async () => {
   fake.pendingList = [{ session: "s000001", status: "needs-approval", summary: "click Submit application" }];
   fake.lookText = '# Apply\nhttp://fixture.test/job-form · browser\ne1 text "First name" = Ada';
   fake.result = { session: "s000001", status: "ready", text: "Approved." };
-  const watching = run(["watch"], fake, { tty: true, keys: "a" });
-  const finished = await Promise.race([
-    watching,
-    delay(2_000).then(() => {
-      throw new Error("watch did not finish");
-    }),
-  ]);
-  assert.match(finished.stdout, /s000001/);
-  assert.match(finished.stdout, /Submit application/);
-  assert.equal(
-    fake.calls.some((call) => call.op === "decide"),
-    true,
-  );
+  const io = ioFor(fake, { tty: true });
+  const keys = liveKeys(io);
+  const watching = Cli.run(["watch"], io);
+  try {
+    await delay(150);
+    keys.write("a");
+    await delay(150);
+  } finally {
+    keys.write("q");
+  }
+  assert.equal(await watching, 0);
+  assert.match(io.out.text(), /s000001/);
+  assert.match(io.out.text(), /Submit application/);
+  assert.deepEqual(fake.calls.find((call) => call.op === "decide")?.input, {
+    session: "s000001",
+    approve: true,
+  });
 });
 
 test("watch with two waiting sessions, press n, then approve, and the second session is approved", async () => {
@@ -589,44 +593,97 @@ test("watch with two waiting sessions, press n, then approve, and the second ses
   );
 });
 
-test("watch: act on the session that was shown", async () => {
+test("watch: a key pressed while the first form loads does not approve", { timeout: 10_000 }, async () => {
   const fake = new FakeClient();
-  fake.pendingList = [
-    { session: "s000001", status: "needs-approval", summary: "click Submit application" },
-    { session: "s000002", status: "needs-approval", summary: "click Send" },
-  ];
-  fake.lookText = '# Apply\nhttp://fixture.test/job-form · browser\ne1 text "First name" = Ada';
+  fake.pendingList = [{ session: "s000001", status: "needs-approval", summary: "click Submit application" }];
   fake.result = { session: "s000001", status: "ready", text: "Approved." };
   let release: (() => void) | undefined;
   fake.lookHold = new Promise((resolve) => {
     release = resolve;
   });
-  const watching = run(["watch"], fake, { tty: true, keys: "a" });
-  for (let i = 0; i < 50 && fake.calls.every((call) => call.op !== "look"); i += 1) await delay(20);
-  fake.pendingList = [{ session: "s000002", status: "needs-approval", summary: "click Send" }];
-  await delay(600);
-  release?.();
-  const finished = await Promise.race([
+  const io = ioFor(fake, { tty: true });
+  const keys = liveKeys(io);
+  const watching = Cli.run(["watch"], io);
+  try {
+    for (let i = 0; i < 50 && fake.calls.every((call) => call.op !== "look"); i += 1) await delay(20);
+    keys.write("a");
+    await delay(100);
+    release?.();
+    await delay(200);
+    assert.match(io.out.text(), /First name.*Ada/);
+    assert.match(io.out.text(), /Press a again to approve/);
+    assert.equal(
+      fake.calls.some((call) => call.op === "decide"),
+      false,
+    );
+  } finally {
+    release?.();
+    keys.write("q");
+  }
+  assert.equal(await watching, 0);
+});
+
+test("watch: q quits while the first daemon call is not answering", { timeout: 10_000 }, async () => {
+  const fake = new FakeClient();
+  fake.owner.pending = () => new Promise(() => undefined);
+  const io = ioFor(fake, { tty: true });
+  const keys = liveKeys(io);
+  const watching = Cli.run(["watch"], io);
+  await delay(200);
+  keys.write("q");
+  const code = await Promise.race([
     watching,
-    delay(2_000).then(() => {
-      throw new Error("watch did not finish");
+    delay(1_000).then(() => {
+      throw new Error("watch did not quit");
     }),
   ]);
-  assert.match(finished.stdout, /s000001/);
-  assert.match(finished.stdout, /no longer waiting/i);
+  assert.equal(code, 0);
+  assert.deepEqual(keys.rawModes, [true, false]);
+  assert.equal(fake.closed, 1);
+});
+
+test("watch: d pressed while a poll changes the selection acts on nothing", { timeout: 10_000 }, async () => {
+  const fake = new FakeClient();
+  const first = {
+    session: "s000001",
+    status: "needs-approval" as const,
+    summary: "click Submit application",
+  };
+  const second = { session: "s000002", status: "needs-approval" as const, summary: "click Send" };
+  let list = [first, second];
+  let hold = false;
+  let release: (() => void) | undefined;
+  fake.owner.pending = () => {
+    if (hold) {
+      hold = false;
+      return new Promise((resolve) => {
+        release = () => {
+          list = [second];
+          resolve(list);
+        };
+      });
+    }
+    return Promise.resolve(list);
+  };
+  const io = ioFor(fake, { tty: true });
+  const keys = liveKeys(io);
+  const watching = Cli.run(["watch"], io);
+  try {
+    await delay(150);
+    hold = true;
+    for (let i = 0; i < 100 && release === undefined; i += 1) await delay(20);
+    keys.write("d");
+    await delay(100);
+    release?.();
+    await delay(200);
+    assert.match(io.out.text(), /The selection changed/);
+  } finally {
+    release?.();
+    keys.write("q");
+  }
+  assert.equal(await watching, 0);
   assert.equal(
     fake.calls.some((call) => call.op === "decide"),
-    false,
-  );
-  assert.equal(
-    fake.calls.some(
-      (call) =>
-        call.op === "decide" &&
-        typeof call.input === "object" &&
-        call.input !== null &&
-        "session" in call.input &&
-        call.input.session === "s000002",
-    ),
     false,
   );
 });

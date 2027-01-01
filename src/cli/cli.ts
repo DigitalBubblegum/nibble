@@ -400,18 +400,22 @@ export class Cli {
     let detailsAt = 0;
     // Keys that arrived before the last action finished are dropped, so typed-ahead keys never act.
     let actedAt = 0;
+    // When the selected session or its held action last changed; older keys never act on it.
+    let selectedAt = 0;
     const keyOf = (item: Waiting): string => JSON.stringify([item.session, item.status, item.summary]);
     const choose = (list: Waiting[]): void => {
+      const before = current === undefined ? "" : keyOf(current);
       waiting = list;
       if (!list.some((item) => keyOf(item) === detailsKey)) detailsKey = "";
       if (list.length === 0) {
         current = undefined;
         selected = 0;
-        return;
+      } else {
+        const kept = current === undefined ? -1 : list.findIndex((item) => item.session === current?.session);
+        selected = kept === -1 ? Math.min(selected, list.length - 1) : kept;
+        current = list[selected];
       }
-      const kept = current === undefined ? -1 : list.findIndex((item) => item.session === current?.session);
-      selected = kept === -1 ? Math.min(selected, list.length - 1) : kept;
-      current = list[selected];
+      if ((current === undefined ? "" : keyOf(current)) !== before) selectedAt = performance.now();
     };
     const details = async (item: Waiting): Promise<void> => {
       try {
@@ -478,6 +482,7 @@ export class Cli {
       if (key === "n" && waiting.length > 0) {
         selected = (selected + 1) % waiting.length;
         current = waiting[selected];
+        selectedAt = performance.now();
         await show(true);
         return;
       }
@@ -489,6 +494,10 @@ export class Cli {
         (key === "d" && item.status === "needs-approval") ||
         (key === "t" && item.status === "blocked");
       if (!wanted) return;
+      if (at < selectedAt) {
+        io.stdout.write("The selection changed. Press the key again.\n");
+        return;
+      }
       if (key === "a" && (keyOf(item) !== detailsKey || at < detailsAt)) {
         if (keyOf(item) !== detailsKey) await details(item);
         io.stdout.write("Press a again to approve.\n");
@@ -528,7 +537,13 @@ export class Cli {
     let timer: NodeJS.Timeout | undefined;
     let polling = false;
     try {
-      await show(true);
+      // Read keys from the start, so keys typed while the first list loads are stamped early and q works.
+      io.stdin.on("data", onData);
+      io.stdin.on("end", onEnd);
+      io.stdin.resume();
+      const first = serial(() => show(true));
+      first.catch(() => undefined);
+      await Promise.race([first, stopped]);
       timer = setInterval(() => {
         if (state.done || polling) return;
         polling = true;
@@ -542,9 +557,6 @@ export class Cli {
             polling = false;
           });
       }, 500);
-      io.stdin.on("data", onData);
-      io.stdin.on("end", onEnd);
-      io.stdin.resume();
       while (!isDone()) {
         const next = chunks.shift();
         if (next === undefined) {
