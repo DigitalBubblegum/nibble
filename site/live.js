@@ -19,14 +19,16 @@ async function update() {
     const claimed = new Set(refs.map((ref) => ref.ref.replace("refs/heads/feat/", "")));
     let done = 0;
     for (const item of items) {
-      const own = pulls.filter((pull) => pull.head.ref === `feat/${item.dataset.feature}`);
+      // A feature's work can land from its own branch or a follow-up branch, such as feat/13-site-launch.
+      const mine = (name) => name === item.dataset.feature || name.startsWith(`${item.dataset.feature}-`);
+      const own = pulls.filter((pull) => pull.head.ref.startsWith("feat/") && mine(pull.head.ref.slice(5)));
       const merged = own.find((pull) => pull.merged_at);
       const open = own.find((pull) => pull.state === "open");
       const [state, label] = merged
         ? ["done", "Built"]
         : open
           ? ["review", "In review"]
-          : claimed.has(item.dataset.feature)
+          : [...claimed].some(mine)
             ? ["building", "Being built now"]
             : ["next", "Up next"];
       if (merged) done += 1;
