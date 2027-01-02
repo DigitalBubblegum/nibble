@@ -151,7 +151,7 @@ test("the pages have no automated accessibility errors that a static check can f
     }
     for (const table of html.querySelectorAll("table")) assert.ok(table.querySelector("caption"));
     // A scrolling region must be reachable by keyboard and named.
-    for (const region of html.querySelectorAll(".table, .install pre, .repeat pre")) {
+    for (const region of html.querySelectorAll(".table, .install pre, .repeat pre, .doc pre")) {
       assert.equal(region.getAttribute("tabindex"), "0");
       assert.ok(region.getAttribute("aria-labelledby") || region.getAttribute("aria-label"));
     }
@@ -187,12 +187,21 @@ const REPO = "https://github.com/DigitalBubblegum/nibble";
 const SITE = "https://digitalbubblegum.github.io/nibble/";
 const OTHER = [/^https:\/\/docs\.google\.com\/forms\/d\/e\/[\w-]+\/formResponse$/];
 
+/** The ids in one site page, so a link's #fragment can be checked against the page it points at. */
+const idsOf = async (file) => new Set([...(await dom(file)).querySelectorAll("[id]")].map((el) => el.id));
+
 async function checkLink(url, from, ids) {
   if (url.startsWith("#")) {
     assert.ok(ids.has(url.slice(1)), `${from}: no element with id ${url}`);
     return;
   }
-  if (url.startsWith(SITE)) return checkLink(url.slice(SITE.length) || "index.html", "site/index.html", ids);
+  if (url.startsWith(SITE)) {
+    return checkLink(
+      url.slice(SITE.length) || "index.html",
+      "site/index.html",
+      await idsOf("site/index.html"),
+    );
+  }
   if (url === `${REPO}.git` || url === REPO || url.startsWith(`${REPO}/pulls`)) return;
   const file = /^https:\/\/github\.com\/DigitalBubblegum\/nibble\/(blob|tree)\/main\/([^#?]+)$/.exec(url);
   if (file) {
@@ -214,21 +223,26 @@ async function checkLink(url, from, ids) {
     return;
   }
   const [path, hash] = url.split("#");
-  const target = resolve(dirname(join(root, from)), path ?? "");
+  // A folder link such as "./" means its index.html, as GitHub Pages serves it.
+  const named = resolve(dirname(join(root, from)), path ?? "");
+  const target = path === "" || path?.endsWith("/") ? join(named, "index.html") : named;
   assert.ok(existsSync(target), `${from}: ${url} points at a missing file`);
-  if (hash && target.endsWith("index.html")) assert.ok(ids.has(hash), `${from}: no id ${hash}`);
+  if (hash && target.endsWith(".html")) {
+    const page = target.slice(root.length).replace(/^[/\\]/, "");
+    assert.ok((await idsOf(page)).has(hash), `${from}: ${url} names no id in ${page}`);
+  }
 }
 
 test("links on the site and in the README resolve", async () => {
-  const index = await dom("site/index.html");
-  const ids = new Set([...index.querySelectorAll("[id]")].map((el) => el.id));
+  const ids = await idsOf("site/index.html");
   for (const file of await htmlFiles()) {
     const html = await dom(`site/${file}`);
     // The 404 page sets <base href="/nibble/">, so its links start from the site root.
     const from = file === "404.html" ? "site/index.html" : `site/${file}`;
+    const own = file === "404.html" ? ids : await idsOf(`site/${file}`);
     for (const el of html.querySelectorAll("a[href], link[href], script[src], img[src], form[action]")) {
       const url = el.getAttribute("href") ?? el.getAttribute("src") ?? el.getAttribute("action") ?? "";
-      await checkLink(url, from, ids);
+      await checkLink(url, from, own);
     }
   }
   for (const file of ["README.md", "site/index.md"]) {
@@ -240,4 +254,43 @@ test("links on the site and in the README resolve", async () => {
     ];
     for (const url of new Set(links)) await checkLink(url, file, ids);
   }
+});
+
+// The docs page must keep up with the code: every command in `nibble --help`, every option it
+// lists, and every MCP tool the server offers has to appear on it.
+test("the docs page names every command, option and MCP tool that main has", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const help = execFileSync(process.execPath, [join(root, "src/cli/index.ts"), "--help"], {
+    encoding: "utf8",
+  });
+  const commands = [...help.matchAll(/^  ([a-z]+)\b/gm)].map((m) => m[1]);
+  const options = [...new Set([...help.matchAll(/--[a-z]+/g)].map((m) => m[0]))];
+  const { Tools } = await import("../src/mcp/tools.ts");
+  const text = (await dom("site/docs.html")).body.textContent;
+  assert.ok(commands.length >= 15, "could not read the commands from --help");
+  for (const command of [...commands, "mcp"]) {
+    assert.ok(text.includes(`nibble ${command}`), `docs.html does not document nibble ${command}`);
+  }
+  // Each command's options must appear in that command's own synopsis on the page.
+  const synopses = [...(await dom("site/docs.html")).querySelectorAll("dl.commands dt")].map((dt) =>
+    dt.textContent.replace(/\s+/g, " ").trim(),
+  );
+  for (const [, command, rest] of help.matchAll(/^  ([a-z]+) ([^\n]*)$/gm)) {
+    const own = synopses.find(
+      (line) => line.startsWith(`nibble ${command} `) || line === `nibble ${command}`,
+    );
+    assert.ok(own, `docs.html has no synopsis for nibble ${command}`);
+    for (const [option] of rest.split(/ {2,}/)[0].matchAll(/--[a-z]+/g)) {
+      assert.ok(own.includes(option), `docs.html does not list ${option} for nibble ${command}`);
+    }
+  }
+  for (const option of ["--json", "--help"]) assert.ok(text.includes(option), `docs.html omits ${option}`);
+  assert.ok(options.length > 0);
+  const tools = (await dom("site/docs.html")).querySelectorAll("#mcp table tbody th code");
+  assert.deepEqual(
+    [...tools].map((el) => el.textContent),
+    [...Tools.agent],
+    "the MCP tools table must list exactly the tools the server offers",
+  );
+  assert.match(help, /Exit codes: 0 ready or finished, 1 failed, 2 wrong usage, 3 waiting for the owner\./);
 });

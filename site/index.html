@@ -73,7 +73,10 @@
         <input type="radio" name="theme" value="dark" aria-label="Dark" title="Dark" />
         <input type="radio" name="theme" value="mono" aria-label="Mono" title="Mono" />
       </fieldset>
-      <a href="https://github.com/DigitalBubblegum/nibble">GitHub</a>
+      <nav class="site-nav" aria-label="Site">
+        <a href="docs.html">Docs</a>
+        <a href="https://github.com/DigitalBubblegum/nibble">GitHub</a>
+      </nav>
     </header>
 
     <main>
@@ -345,7 +348,8 @@ npm run build</code></pre>
         <p>
           The
           <a href="https://github.com/DigitalBubblegum/nibble/blob/main/docs/setup.md">setup guide</a>
-          covers other AI apps and how to make your agent prefer Nibble over its built-in web tools.
+          covers other AI apps and how to make your agent prefer Nibble over its built-in web tools. The
+          <a href="docs.html">docs</a> list every command and tool.
         </p>
       </section>
 
@@ -375,10 +379,10 @@ node bench/make-report.ts --in bench/results/screenshots-….json \
         <h2 id="limits-title">What it can't do yet</h2>
         <ul>
           <li>
-            Approving anything Nibble asks about needs its command line, which is still in review. At the
-            default approval level, an agent can fill in a form but stops before it submits.
+            Approving, taking over a page at a CAPTCHA and saving logins are done from the
+            <a href="docs.html#owner-commands">command line</a> in a terminal. There is no app or web screen
+            for them yet.
           </li>
-          <li>Taking over a page at a CAPTCHA and saving logins also wait for the command line.</li>
           <li>
             Nibble decides what counts as submitting from a control's label and type, in English for now. A
             misleading or untranslated label can get past it, so <code>final</code> may not stop before every

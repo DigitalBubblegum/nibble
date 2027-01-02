@@ -129,6 +129,7 @@ section {
 
 .bar {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 1.25rem;
@@ -1050,5 +1051,191 @@ td.none {
   .repeat pre {
     padding: 1rem;
     font-size: 0.8125rem;
+  }
+}
+
+/* Site navigation, shared by the home page and the docs */
+
+.site-nav {
+  display: flex;
+  gap: 1.25rem;
+}
+
+.site-nav [aria-current="page"] {
+  text-decoration-thickness: 2px;
+}
+
+a.logo {
+  text-decoration: none;
+}
+
+/* Docs: a reference page, set tighter than the home page */
+
+.docs main {
+  max-width: calc(52rem + 2 * var(--gutter));
+}
+
+.docs section {
+  padding-block: clamp(2.5rem, 5vw, 3.5rem);
+  border-top: 1px solid var(--line);
+}
+
+.docs .doc-intro {
+  padding-block: clamp(2rem, 5vw, 4rem) clamp(2.5rem, 5vw, 3.5rem);
+  border-top: 0;
+}
+
+.eyebrow {
+  margin-bottom: 0.75rem;
+  color: var(--soft);
+  font: 600 1rem var(--mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.docs h1 {
+  font-size: clamp(2.4rem, 5vw, 3.6rem);
+}
+
+.docs h2 {
+  font-size: clamp(1.75rem, 3vw, 2.25rem);
+}
+
+.docs h3 {
+  margin-top: 2.5rem;
+  font-size: 1.35rem;
+}
+
+.doc p,
+.docs .lead {
+  max-width: 46rem;
+}
+
+.doc p + p,
+.doc pre + p,
+.doc .table + p,
+.doc p + .table,
+.doc p + pre {
+  margin-top: 1.25rem;
+}
+
+.toc {
+  margin-top: 2.5rem;
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--surface);
+}
+
+.toc h2 {
+  font-size: 1.125rem;
+  letter-spacing: 0;
+}
+
+.toc ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: 0.35rem 2rem;
+  margin-top: 0.75rem;
+  padding-left: 1.25rem;
+  font-size: 1rem;
+}
+
+.doc pre {
+  max-width: 100%;
+  margin-top: 1.25rem;
+  padding: 1rem 1.25rem;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  white-space: pre;
+}
+
+.doc .table {
+  margin-top: 1.5rem;
+}
+
+.doc-table table {
+  min-width: 34rem;
+}
+
+.doc td code,
+.doc th code {
+  white-space: nowrap;
+}
+
+dl.commands {
+  margin-top: 1.5rem;
+  border-top: 1px solid var(--line);
+}
+
+dl.commands > div {
+  display: block;
+  padding-block: 1.25rem;
+}
+
+dl.commands dt {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+dl.commands dt code {
+  font-size: 1rem;
+}
+
+dl.commands dd {
+  margin-top: 0.5rem;
+}
+
+dl.commands dd p {
+  font-size: 1.0625rem;
+}
+
+dl.commands dd p + p,
+dl.commands dd p + pre,
+dl.commands dd pre + p {
+  margin-top: 0.75rem;
+}
+
+.doc p code,
+.facts code {
+  overflow-wrap: anywhere;
+}
+
+kbd {
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 0.3rem;
+  background: var(--surface);
+  font: 0.9em var(--mono);
+}
+
+.facts {
+  max-width: 46rem;
+  margin-top: 1.25rem;
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+
+.facts li + li {
+  margin-top: 0.6rem;
+}
+
+@media (max-width: 44rem) {
+  .site-nav {
+    gap: 0.9rem;
+  }
+
+  .doc pre {
+    padding: 0.85rem 1rem;
+    font-size: 0.8125rem;
+  }
+
+  .toc ol {
+    grid-template-columns: 1fr;
   }
 }
