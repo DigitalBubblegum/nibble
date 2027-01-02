@@ -722,3 +722,90 @@ test("an accented value next to an invalid escape in an address is caught", asyn
   );
   assert.deepEqual(await readdir(dir), []);
 });
+
+test("save succeeds when a short entered value appears only in the host or port", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const origin = "http://127.0.0.1:41003";
+  const steps: PerformedStep[] = [
+    { action: { kind: "fill", ref: "e1", value: "100" }, target: key("textbox", "Salary expectation") },
+    { action: { kind: "fill", ref: "e2", value: "acme" }, target: key("textbox", "Employer") },
+    { action: { kind: "goto", url: `${origin}/review` } },
+    {
+      action: { kind: "click", ref: "e3" },
+      target: key("button", "Submit", 0, undefined, [
+        `${origin}/frame`,
+        "https://acme.example.test:1000/embed",
+      ]),
+    },
+  ];
+  const saved = await recipes.save("port-value", `${origin}/apply`, steps);
+  assert.equal(saved.startUrl, `${origin}/apply`);
+  assert.deepEqual(Object.keys(saved.params), ["salary_expectation", "employer"]);
+  assert.deepEqual(await readdir(dir), ["port-value.json"]);
+});
+
+test("a value in the path, query, fragment or user part of an address on the same port is still refused", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const origin = "http://127.0.0.1:41003";
+  const fill: PerformedStep = {
+    action: { kind: "fill", ref: "e1", value: "100" },
+    target: key("textbox", "Salary expectation"),
+  };
+  const frameClick = (frame: string): PerformedStep => ({
+    action: { kind: "click", ref: "e2" },
+    target: key("button", "Next", 0, undefined, [frame]),
+  });
+  const cases: { start: string; steps: PerformedStep[] }[] = [
+    { start: `${origin}/pay/100`, steps: [fill] },
+    { start: `${origin}/apply`, steps: [fill, { action: { kind: "goto", url: `${origin}/pay/100?x=1` } }] },
+    { start: `${origin}/apply`, steps: [fill, frameClick(`${origin}/frame?salary=100`)] },
+    { start: `${origin}/apply`, steps: [fill, frameClick(`${origin}/frame#100`)] },
+    { start: `${origin}/apply`, steps: [fill, frameClick("http://100:pw@127.0.0.1:41003/frame")] },
+    { start: `${origin}/apply`, steps: [fill, frameClick("about:srcdoc 100")] },
+  ];
+  for (const { start, steps } of cases) {
+    await assert.rejects(recipes.save("same-port", start, steps), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.ok(!error.message.includes("100"));
+      return true;
+    });
+  }
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test("a value that crosses from the host into the scheme, user part or path is still refused", async () => {
+  const { dir, recipes } = await tempRecipes();
+  const fill = (value: string): PerformedStep => ({
+    action: { kind: "fill", ref: "e1", value },
+    target: key("textbox", "Website"),
+  });
+  const frameClick = (frame: string): PerformedStep => ({
+    action: { kind: "click", ref: "e2" },
+    target: key("button", "Next", 0, undefined, [frame]),
+  });
+  const cases: { start: string; steps: PerformedStep[] }[] = [
+    { start: "https://site.test/u/qq", steps: [fill("site.test/u/qq")] },
+    { start: "https://site.test/u/qq", steps: [fill("https://site.test/u/qq")] },
+    { start: "https://site.test/u/qq", steps: [fill("https")] },
+    {
+      start: START,
+      steps: [fill("site.test:8443/p"), { action: { kind: "goto", url: "https://site.test:8443/p" } }],
+    },
+    { start: START, steps: [fill("frame.test/f/qq"), frameClick("https://frame.test/f/qq")] },
+    { start: START, steps: [fill("frame.test./zz"), frameClick("https://frame.test./zz")] },
+    { start: START, steps: [fill("uuser:ppass"), frameClick("https://uuser:ppass@frame.test/f")] },
+    { start: START, steps: [fill("uuser@frame.test"), frameClick("https://uuser@frame.test/f")] },
+    { start: START, steps: [fill("bb@frame.test"), frameClick("https://aa@bb@frame.test/f")] },
+    { start: START, steps: [fill("8080@"), frameClick("https://x:8080@frame.test/")] },
+    { start: START, steps: [fill("sec\tret"), frameClick("https://sec\tret@frame.test/")] },
+    { start: START, steps: [fill("sec\nret"), frameClick("https://sec\nret@frame.test/")] },
+  ];
+  for (const { start, steps } of cases) {
+    await assert.rejects(recipes.save("crossing", start, steps), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.ok(!error.message.includes("qq") && !error.message.includes("ppass"));
+      return true;
+    });
+  }
+  assert.deepEqual(await readdir(dir), []);
+});
