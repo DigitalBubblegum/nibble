@@ -94,8 +94,11 @@
 nibble --help</code></pre>
         <p>
           The first command that needs it starts a background process, the daemon, if one is not already
-          running. The command line and every connected AI app share it. It exits by itself after 30 minutes
-          with no open sessions and no requests. <code>nibble stop</code> stops it sooner.
+          running; <code>nibble mcp</code> starts it as soon as your app launches the server. The command line
+          and your AI apps share one daemon when they run as the same user with the same runtime folder
+          (<code>XDG_RUNTIME_DIR</code>). If they do not, <code>nibble pending</code> in your terminal does
+          not see your agent's sessions. The daemon exits by itself after 30 minutes with no open sessions and
+          no requests. <code>nibble stop</code> stops it sooner.
         </p>
         <p>
           The daemon reads your rules in <code>~/.config/nibble/security.json</code> once. After you change
@@ -144,7 +147,7 @@ nibble --help</code></pre>
               </tr>
               <tr>
                 <th scope="row"><code>failed</code></th>
-                <td>Something went wrong. Finish the session and open the page again.</td>
+                <td>A replay stopped. Finish the session and open the page again.</td>
                 <td>1</td>
               </tr>
               <tr>
@@ -157,7 +160,8 @@ nibble --help</code></pre>
         </div>
         <p>
           A session with no activity for 30 minutes is closed. A session waiting for the owner, held for
-          approval or parked, is kept for 24 hours. Sessions do not survive a daemon restart.
+          approval or parked, is kept for 24 hours. At most five sessions can be open at once. Sessions do not
+          survive a daemon restart.
         </p>
         <p>
           While a session waits for the owner, the agent should leave it and do other work, then check
@@ -176,7 +180,8 @@ nibble --help</code></pre>
                 Opens a page and starts a session. It opens in <code>read</code> mode unless you pass
                 <code>--act</code>. In <code>read</code> mode Nibble reads a simple page without a browser
                 when it can. <code>--profile</code> opens the page with a login you saved with
-                <code>nibble login</code>.
+                <code>nibble login</code>. Your rules can hold the <code>open</code> itself for approval, for
+                example at the <code>everything</code> level.
               </p>
               <p>
                 An <code>act</code> on a page that was read without a browser runs nothing the first time:
@@ -193,6 +198,11 @@ nibble --help</code></pre>
                 fails, is held for approval or is denied. The reply shows only what changed on the page, then
                 a line such as <code>Ran 3 of 3 actions.</code>. Pass <code>-</code> in place of the JSON to
                 read it from standard input.
+              </p>
+              <p>
+                When an action fails or is denied, the next line says so, for example
+                <code>Action 2 (…) was denied: …</code>, but the session stays <code>ready</code> and the
+                command exits 0. A script should read that line, not only the exit code.
               </p>
             </dd>
           </div>
@@ -219,9 +229,12 @@ nibble --help</code></pre>
               <p>
                 Closes the session. Unless you pass <code>--failed</code>, the steps it ran are saved as a
                 recipe that can be replayed. Nothing is saved when no steps ran, when the owner took over, or
-                when the session was itself a replay. <code>--recipe</code> names it; otherwise the name comes
-                from the page address, such as <code>example-com-apply</code>. Names are 1 to 40 lowercase
-                letters, digits and hyphens. Recipes keep which field each step used, never the values typed.
+                when the session was itself a replay, and some runs cannot be recorded: then the session still
+                closes and the command fails with an error that says the recipe could not be saved.
+                <code>--recipe</code> names it; otherwise the name comes from the page address, such as
+                <code>example-com-apply</code>. Names are 1 to 40 lowercase letters, digits and hyphens. If
+                the name is taken, a number is added, such as <code>example-com-apply-2</code>, and the reply
+                gives the saved name. Recipes keep which field each step used, never the values typed.
               </p>
             </dd>
           </div>
@@ -236,8 +249,10 @@ nibble --help</code></pre>
               <p>
                 Runs a saved recipe with new values. <code>--params</code> is a file, or <code>-</code> for
                 standard input, holding one JSON object. Each value is text, a list of texts, or
-                <code>true</code> or <code>false</code>. <code>--url</code> starts somewhere other than the
-                recipe's start address.
+                <code>true</code> or <code>false</code>, matching the field: a list for a <code>select</code>,
+                true or false for a <code>check</code>. Give every parameter the recipe has, and no others.
+                <code>--url</code> starts at another address on the same scheme and host as the recipe's start
+                address.
               </p>
               <pre
                 role="region"
@@ -313,8 +328,8 @@ nibble --help</code></pre>
                 <th scope="row"><code>upload</code></th>
                 <td><code>ref</code>, <code>path</code></td>
                 <td>
-                  Attaches a file. Refused unless the file is inside a folder listed in
-                  <code>uploadRoots</code>.
+                  Attaches a file, given by its absolute path. Refused unless the file is inside a folder
+                  listed in <code>uploadRoots</code>, which is empty by default.
                 </td>
               </tr>
               <tr>
@@ -357,7 +372,8 @@ nibble --help</code></pre>
             <dt><code>nibble approve &lt;session&gt;</code></dt>
             <dd>
               <p>
-                Prints the page as the session sees it and the action that is held, then asks you to press
+                Prints the page as the session sees it and a short description of the held action, then asks
+                you to press
                 <kbd>y</kbd>. Any other key leaves the session waiting and exits with code 3. Nibble ignores
                 keys typed before the question and keys held down, and refuses if the held action changed
                 while you were reading. If the page itself changed since the request, nothing runs and the
@@ -393,9 +409,9 @@ nibble --help</code></pre>
             <dd>
               <p>
                 Opens a visible window at the address. Sign in, then press <kbd>Enter</kbd> in the terminal to
-                save the login, encrypted, under the profile name. Profile names are 1 to 40 lowercase
-                letters, digits and hyphens. Agents use it with <code>open --profile</code> or
-                <code>replay --profile</code>.
+                save the login, encrypted with a key kept in your system keychain, under the profile name.
+                Profile names are 1 to 40 lowercase letters, digits and hyphens. Agents use it with
+                <code>open --profile</code> or <code>replay --profile</code>.
               </p>
             </dd>
           </div>
@@ -463,7 +479,10 @@ Remote role on the payments team. …</code></pre>
               </tr>
               <tr>
                 <th scope="row">1</th>
-                <td>Failed, including a session that is not open or a recipe that does not exist.</td>
+                <td>
+                  Failed, including a session that is not open or a recipe that does not exist. A denied or
+                  failed action inside <code>act</code> is not one of these: see above.
+                </td>
               </tr>
               <tr>
                 <th scope="row">2</th>
@@ -572,9 +591,10 @@ Remote role on the payments team. …</code></pre>
         </div>
         <p>
           Unlike the command line, the <code>open</code> tool has no default mode, and
-          <code>finish</code> needs <code>success</code>. Text inputs have size limits: addresses and most
-          text up to 8,192 characters, a <code>fill</code> value or a parameter up to 100,000, a ref up to 20,
-          a key up to 50, and a list of values up to 100 items.
+          <code>finish</code> needs <code>success</code>. Inputs have size limits: addresses, cursors,
+          filters, paths and list items up to 8,192 characters; a <code>fill</code> value or a text parameter
+          up to 100,000; session, recipe, profile and parameter names up to 100; a ref up to 20; a key up to
+          50; and a list of values up to 100 items.
         </p>
 
         <h3 id="replies">Replies</h3>
@@ -594,10 +614,11 @@ Remote role on the payments team. …</code></pre>
             <q>Only the owner can approve, deny, take over, resume or log in.</q>
           </li>
           <li>
-            If the daemon restarts, <code>look</code>, <code>sessions</code> and
-            <code>recipes</code> reconnect and try again by themselves. <code>open</code>, <code>act</code>,
-            <code>finish</code> and <code>replay</code> are not sent twice: the reply says the action was not
-            retried and to check <code>sessions</code>.
+            If the connection to the daemon is lost during a call, <code>look</code>,
+            <code>sessions</code> and <code>recipes</code> reconnect and try once more by themselves.
+            <code>open</code>, <code>act</code>, <code>finish</code> and <code>replay</code> are not sent
+            twice: the reply says the action was not retried and to check <code>sessions</code>. Sessions
+            opened before a daemon restart are gone.
           </li>
           <li>Standard output carries only MCP messages. Anything Nibble logs goes to standard error.</li>
           <li>
@@ -611,6 +632,10 @@ Remote role on the payments team. …</code></pre>
         <h2 id="not-yet-title">Not tested or not built yet</h2>
         <ul class="facts">
           <li>Windows is not supported.</li>
+          <li>
+            The setup guide was written before the command line was on <code>main</code>, so it still says the
+            owner commands are in review and that there is no <code>nibble stop</code>. This page is current.
+          </li>
           <li>
             The Codex and Grok Build setup steps follow those apps' documentation but have not been run with
             the apps themselves. The Claude Code steps have.

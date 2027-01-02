@@ -151,7 +151,7 @@ test("the pages have no automated accessibility errors that a static check can f
     }
     for (const table of html.querySelectorAll("table")) assert.ok(table.querySelector("caption"));
     // A scrolling region must be reachable by keyboard and named.
-    for (const region of html.querySelectorAll(".table, .install pre, .repeat pre")) {
+    for (const region of html.querySelectorAll(".table, .install pre, .repeat pre, .doc pre")) {
       assert.equal(region.getAttribute("tabindex"), "0");
       assert.ok(region.getAttribute("aria-labelledby") || region.getAttribute("aria-label"));
     }
@@ -271,7 +271,14 @@ test("the docs page names every command, option and MCP tool that main has", asy
   for (const command of [...commands, "mcp"]) {
     assert.ok(text.includes(`nibble ${command}`), `docs.html does not document nibble ${command}`);
   }
-  for (const option of options) assert.ok(text.includes(option), `docs.html does not mention ${option}`);
+  // Each option must appear in a command's own synopsis, except the two that apply to every command.
+  const synopses = [...(await dom("site/docs.html")).querySelectorAll("dl.commands dt")]
+    .map((dt) => dt.textContent)
+    .join("\n");
+  for (const option of options) {
+    const where = ["--json", "--help"].includes(option) ? text : synopses;
+    assert.ok(where.includes(option), `docs.html does not document ${option}`);
+  }
   const tools = (await dom("site/docs.html")).querySelectorAll("#mcp table tbody th code");
   assert.deepEqual(
     [...tools].map((el) => el.textContent),
