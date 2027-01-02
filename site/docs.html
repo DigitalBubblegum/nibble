@@ -349,10 +349,13 @@ nibble --help</code></pre>
   {"kind": "click", "ref": "e6"}
 ]'</code></pre>
         <p>
-          Your rules decide what runs straight away. At the default level, <code>final</code>, typing and
-          ordinary clicks run. A click on a control whose label looks like submitting, applying, paying,
-          buying, sending, publishing, deleting or confirming is held for your approval, and so are a click on
-          a button with no label and <code>Enter</code> pressed in an ordinary text field.
+          Your rules decide what runs straight away. At the default level, <code>final</code>, typing runs,
+          and so do clicks on links, checkboxes and buttons marked as ordinary buttons
+          (<code>type="button"</code>). These wait for your approval: a click on any other button, including a
+          plain "Save" or "Log in" button, unless its label is exactly Next, Continue, Search, Filter or Back;
+          a click on anything whose label looks like submitting, applying, paying, buying, sending,
+          publishing, deleting or confirming, even a link; a click on a button with no label; and
+          <code>Enter</code> pressed in an ordinary text field.
         </p>
         <p>
           The command line checks actions the same way as the MCP server: 1 to 100 actions, no unknown fields,
@@ -417,9 +420,10 @@ nibble --help</code></pre>
               <p>
                 Opens a visible window at the address. Sign in, then press <kbd>Enter</kbd> in the terminal to
                 save the login, encrypted, under the profile name. The key is kept in your system keychain
-                (<code>secret-tool</code> on Linux), or in the <code>NIBBLE_KEY</code> environment variable on
-                a computer with no keychain tool. Profile names are 1 to 40 lowercase letters, digits and
-                hyphens. Agents use it with <code>open --profile</code> or <code>replay --profile</code>.
+                (<code>secret-tool</code> on Linux). Where no keychain tool works, Nibble uses a
+                <code>NIBBLE_KEY</code> environment variable that you set yourself, holding a base64-encoded
+                32-byte key; Nibble does not create it. Profile names are 1 to 40 lowercase letters, digits
+                and hyphens. Agents use it with <code>open --profile</code> or <code>replay --profile</code>.
               </p>
             </dd>
           </div>
@@ -488,15 +492,17 @@ Remote role on the payments team. …</code></pre>
               <tr>
                 <th scope="row">1</th>
                 <td>
-                  Failed, including a session that is not open or a recipe that does not exist. A denied or
-                  failed action inside <code>act</code> is not one of these: see above.
+                  Failed: a session that is not open, a recipe that does not exist, or actions the daemon
+                  refuses, such as more than 100, an unknown field, a value over its size limit or a request
+                  over 1 MB. A denied or failed action inside <code>act</code> is not one of these: see above.
                 </td>
               </tr>
               <tr>
                 <th scope="row">2</th>
                 <td>
-                  Wrong usage: an unknown command or option, a missing argument, JSON that is not valid, or a
-                  <code>--params</code> file that cannot be read.
+                  Wrong usage: an unknown command or option, a missing argument, JSON that cannot be parsed,
+                  an empty action list, an action without a <code>kind</code>, parameters of the wrong type,
+                  or a <code>--params</code> file that cannot be read.
                 </td>
               </tr>
               <tr>
