@@ -23,7 +23,7 @@
     "format:check": "prettier --check .",
     "lint": "eslint --max-warnings 0 .",
     "typecheck": "tsc",
-    "test": "node --test \"{src,test,bench}/**/*.test.ts\"",
+    "test": "node --test \"{src,test,bench}/**/*.test.ts\" \"site/*.test.js\"",
     "build": "tsc -p tsconfig.build.json",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build"
   },
