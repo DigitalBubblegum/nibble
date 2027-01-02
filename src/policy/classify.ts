@@ -2,6 +2,12 @@ import type { Action, ActionClass, PageElement, PageState } from "../contracts.t
 
 const IRREVERSIBLE_LABEL =
   /\b(submit(?:ting)?|apply(?:ing)?|pay(?:ing)?|buy(?:ing)?|send(?:ing)?|publish(?:ing)?|delet(?:e|ing)|confirm(?:ing)?)\b/i;
+/** Labels that start a purchase: purchase, checkout or check out, and place order. */
+const PURCHASE_LABEL =
+  /\b(purchas(?:e|ing)|check(?:ing)?[\s-]?out|plac(?:e|ing) (?:your |my |the |an |a )?orders?)\b/i;
+const WHITESPACE_RUN = /\s+/g;
+/** Invisible format characters (zero-width spaces, joiners, direction marks) that can split a label's words. */
+const FORMAT_CHARS = /\p{Cf}/gu;
 const SAFE_SUBMIT = /^(next|continue|search|filter|back)$/i;
 const MODIFIERS = new Set(["shift", "control", "alt", "meta", "controlormeta"]);
 const ENTER_KEYS = new Set(["enter", "numpadenter", "\n", "\r"]);
@@ -229,10 +235,16 @@ export class Classifier {
 
   clickClass(target: PageElement): ActionClass {
     const label = target.key.label.trim();
-    if (IRREVERSIBLE_LABEL.test(label)) return "irreversible";
-    if (this.isButton(target) && label === "") return "irreversible";
+    const visible = label.replace(FORMAT_CHARS, "").trim();
+    if (this.heldLabel(label) || this.heldLabel(visible)) return "irreversible";
+    if (this.isButton(target) && visible === "") return "irreversible";
     if (this.isSubmit(target) && !SAFE_SUBMIT.test(label)) return "irreversible";
     return "click";
+  }
+
+  heldLabel(label: string): boolean {
+    const spaced = label.replace(WHITESPACE_RUN, " ");
+    return IRREVERSIBLE_LABEL.test(spaced) || PURCHASE_LABEL.test(spaced);
   }
 
   pressClass(target: PageElement, key: string): ActionClass | "unknown" {
