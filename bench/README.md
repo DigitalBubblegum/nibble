@@ -14,7 +14,7 @@ Each run command saves a runs file in `bench/results/` (or `--out`), with the re
 
 A run that crashes, exits with an error or stops without a result is recorded as failed or incomplete with its reason. Those runs are listed in the report and counted in total usage and cost, but never in the token medians, and a Nibble arm with any failed run cannot meet the 80% target.
 
-Arms: `screenshots`, `playwright-mcp` (both use `@playwright/mcp` pinned in `arms.ts`; the screenshots arm passes `--snapshot-mode none` so its tools return no page text) and `agent-browser` (install it first; its version is recorded). `nibble` and `nibble-replay` are set up in `arms.ts` to use `nibble mcp`, but they have not been run yet.
+Arms: `screenshots`, `playwright-mcp` (both use `@playwright/mcp` pinned in `arms.ts`; the screenshots arm passes `--snapshot-mode none` so its tools return no page text) and `agent-browser` (install it first; its version is recorded). `nibble` and `nibble-replay` are set up in `arms.ts` to use `nibble mcp`, but are still marked unavailable there, so the run command refuses them and they have not been run yet.
 
 The screenshots arm has Playwright MCP's screenshot and coordinate tools only. It has no tool that types a whole string, so it types one key per call, which makes it cost more than a computer-use tool with a type action would. Keep that in mind when reading the saving against it.
 
