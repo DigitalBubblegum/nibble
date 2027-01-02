@@ -1105,3 +1105,160 @@ test("a log file contains no chosen-answer text", async () => {
   assert.equal(written.includes("Next"), true);
   assert.equal(written.includes(CHOICE_MARKER), true);
 });
+
+const PURCHASE_LABELS = [
+  "Purchase",
+  "Complete purchase",
+  "Purchasing",
+  "Checkout",
+  "Check out",
+  "Check-out",
+  "CHECKOUT",
+  "Proceed to checkout",
+  "Continue to checkout",
+  "Checking out",
+  "Place order",
+  "Place your order",
+  "place Order now",
+  "Placing order",
+  "Check   out",
+  "Place\tyour  order",
+];
+
+function purchaseTargets(label: string): PageElement[] {
+  return [
+    element({ ref: "link", key: key("link", label) }),
+    element({ ref: "plain", key: key("button", label), inputType: "button" }),
+    element({ ref: "role", key: key("button", label) }),
+    element({ ref: "submit", key: key("button", label), inputType: "submit" }),
+    element({ ref: "menu", key: key("menuitem", label) }),
+  ];
+}
+
+test("purchase-style labels are held for approval at the default level on links and buttons", async () => {
+  const policy = await policyFrom("purchase-labels.json", defaults);
+  for (const label of PURCHASE_LABELS) {
+    const state = page(purchaseTargets(label));
+    for (const target of state.elements) {
+      const verdict = await policy.checkAction({ kind: "click", ref: target.ref }, state);
+      assert.equal(verdict.class, "irreversible", `${target.ref} "${label}"`);
+      assert.equal(verdict.effect, "ask", `${target.ref} "${label}"`);
+    }
+  }
+});
+
+test("Enter and Space on a purchase-style button or link are held for approval", async () => {
+  const policy = await policyFrom("purchase-keys.json", defaults);
+  for (const label of ["Checkout", "Place order", "Purchase"]) {
+    const state = page(purchaseTargets(label));
+    for (const target of state.elements) {
+      const enter = await policy.checkAction({ kind: "press", ref: target.ref, key: "Enter" }, state);
+      assert.equal(enter.effect, "ask", `Enter on ${target.ref} "${label}"`);
+    }
+    const space = await policy.checkAction({ kind: "press", ref: "plain", key: "Space" }, state);
+    assert.equal(space.effect, "ask", `Space on plain "${label}"`);
+  }
+});
+
+test("invisible characters inside a label do not hide a held word", async () => {
+  const policy = await policyFrom("purchase-invisible.json", defaults);
+  const labels = ["Check\u200Bout", "Pur\u200Bchase", "Place\u200D order", "Sub\u2060mit", "\u200EPay now"];
+  for (const label of labels) {
+    const state = page(purchaseTargets(label));
+    for (const target of state.elements) {
+      const verdict = await policy.checkAction({ kind: "click", ref: target.ref }, state);
+      assert.equal(verdict.effect, "ask", `${target.ref} ${JSON.stringify(label)}`);
+    }
+  }
+});
+
+test("a button whose label is only invisible characters is held like an unlabelled button", async () => {
+  const policy = await policyFrom("purchase-blank.json", defaults);
+  const state = page([element({ ref: "e1", key: key("button", "\u200B\u200D"), inputType: "button" })]);
+  const verdict = await policy.checkAction({ kind: "click", ref: "e1" }, state);
+  assert.equal(verdict.class, "irreversible");
+  assert.equal(verdict.effect, "ask");
+});
+
+test("ordinary links near a checkout stay plain clicks", async () => {
+  const policy = await policyFrom("purchase-plain.json", defaults);
+  const state = page([
+    element({ ref: "e1", key: key("link", "View cart") }),
+    element({ ref: "e2", key: key("link", "Order history") }),
+    element({ ref: "e3", key: key("link", "Checklist") }),
+    element({ ref: "e4", key: key("button", "Next"), inputType: "submit" }),
+  ]);
+  for (const ref of ["e1", "e2", "e3", "e4"]) {
+    const verdict = await policy.checkAction({ kind: "click", ref }, state);
+    assert.equal(verdict.effect, "allow", ref);
+  }
+});
+
+test("Space on a menu item, tab, option or link with a held label is held for approval", async () => {
+  const policy = await policyFrom("purchase-space.json", defaults);
+  const roles = [
+    "menuitem",
+    "menuitemradio",
+    "menuitemcheckbox",
+    "link",
+    "tab",
+    "option",
+    "treeitem",
+    "gridcell",
+    "generic",
+  ];
+  for (const label of ["Place order", "Checkout", "Submit", "Delete"]) {
+    for (const role of roles) {
+      const state = page([element({ ref: "e1", key: key(role, label) })]);
+      for (const space of ["Space", " ", "Shift+Space"]) {
+        const verdict = await policy.checkAction({ kind: "press", ref: "e1", key: space }, state);
+        assert.equal(verdict.class, "irreversible", `${space} on ${role} "${label}"`);
+        assert.equal(verdict.effect, "ask", `${space} on ${role} "${label}"`);
+      }
+    }
+  }
+});
+
+test("Space in a text field or on an ordinary menu item stays input", async () => {
+  const policy = await policyFrom("purchase-space-input.json", defaults);
+  const state = page([
+    element({ ref: "e1", key: key("textbox", "Checkout notes"), inputType: "text" }),
+    element({ ref: "e2", key: key("searchbox", "Search to buy"), inputType: "search" }),
+    element({ ref: "e3", key: key("textbox", "Place order notes"), inputType: "textarea" }),
+    element({ ref: "e4", key: key("menuitem", "Settings") }),
+  ]);
+  for (const ref of ["e1", "e2", "e3", "e4"]) {
+    const verdict = await policy.checkAction({ kind: "press", ref, key: "Space" }, state);
+    assert.equal(verdict.class, "input", ref);
+    assert.equal(verdict.effect, "allow", ref);
+  }
+});
+
+test("punctuation, accents and styled letters do not hide a purchase label", async () => {
+  const policy = await policyFrom("purchase-variants.json", defaults);
+  const labels = [
+    "Check\u2014out",
+    "Check\u2013out",
+    "check_out",
+    "Check.out",
+    "place-order",
+    "place_order",
+    "Place this order",
+    "Place 1 order",
+    "Che\u0301ckout",
+    "Pla\u00e7e order",
+    "\uff23\uff48\uff45\uff43\uff4b\uff4f\uff55\uff54",
+    "\ud835\udc02\ud835\udc21\ud835\udc1e\ud835\udc1c\ud835\udc24\ud835\udc28\ud835\udc2e\ud835\udc2d",
+    "Check\u034fout",
+    "Check\ufe0fout",
+    "Place\u200border",
+    "Place\u00adorder",
+  ];
+  for (const label of labels) {
+    const state = page(purchaseTargets(label));
+    for (const target of state.elements) {
+      const verdict = await policy.checkAction({ kind: "click", ref: target.ref }, state);
+      assert.equal(verdict.effect, "ask", `${target.ref} ${JSON.stringify(label)}`);
+    }
+  }
+});
