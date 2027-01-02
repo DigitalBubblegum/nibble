@@ -355,9 +355,11 @@ nibble --help</code></pre>
           plain "Save" or "Log in" button, unless its label is exactly Next, Continue, Search, Filter or Back
           (in any capitals); a click on anything, even a link, whose label contains one of the English words
           submit, apply, pay, buy, send, publish, delete or confirm (or their <code>-ing</code> forms); a
-          click on a button with no label; and <code>Enter</code> pressed anywhere except a search box, a
-          multi-line text box or a combobox. Nibble checks only those words, so other wording can get past it,
-          as the <a href="./#limits">limits on the home page</a> say.
+          click on a button with no label; and <code>Enter</code> pressed in any field except an
+          <code>&lt;input type="search"&gt;</code> or a combobox, which includes a multi-line text box.
+          <code>Enter</code> or <code>Space</code> on a button counts as clicking that button. Nibble checks
+          only those words, so other wording can get past it, as the
+          <a href="./#limits">limits on the home page</a> say.
         </p>
         <p>
           The command line checks actions the same way as the MCP server: 1 to 100 actions, no unknown fields,
