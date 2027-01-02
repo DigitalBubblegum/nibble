@@ -353,12 +353,13 @@ nibble --help</code></pre>
           and so do clicks on links, checkboxes and buttons marked <code>type="button"</code> or
           <code>type="reset"</code>. These wait for your approval: a click on any other button, including a
           plain "Save" or "Log in" button, unless its label is exactly Next, Continue, Search, Filter or Back
-          (in any capitals); a click on anything, even a link, whose label contains one of the English words
-          submit, apply, pay, buy, send, publish, delete or confirm (or their <code>-ing</code> forms); a
-          click on a button with no label; and <code>Enter</code> pressed in any field, a multi-line text box
-          included, except an <code>&lt;input type="search"&gt;</code> or a combobox. <code>Enter</code> or
-          <code>Space</code> on a button counts as clicking that button. Nibble checks only those words, so
-          other wording can get past it, as the <a href="./#limits">limits on the home page</a> say.
+          (in any capitals); a click on anything, even a link, whose label says it submits, applies, pays,
+          buys, checks out, places an order, sends, publishes, deletes or confirms; a click on a button with
+          no label; and <code>Enter</code> pressed in any field, a multi-line text box included, except an
+          <code>&lt;input type="search"&gt;</code> or a combobox. <code>Enter</code> or <code>Space</code> on
+          a button counts as clicking it, and <code>Space</code> on a link or menu item with such a label
+          waits too. Nibble matches a fixed list of English words, so a misleading or untranslated label can
+          still get past it, as the <a href="./#limits">limits on the home page</a> say.
         </p>
         <p>
           The command line checks actions the same way as the MCP server: 1 to 100 actions, no unknown fields,
