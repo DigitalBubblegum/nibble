@@ -95,10 +95,12 @@ nibble --help</code></pre>
         <p>
           The first command that needs it starts a background process, the daemon, if one is not already
           running; <code>nibble mcp</code> starts it as soon as your app launches the server. The command line
-          and your AI apps share one daemon when they run as the same user with the same runtime folder
-          (<code>XDG_RUNTIME_DIR</code>). If they do not, <code>nibble pending</code> in your terminal does
-          not see your agent's sessions. The daemon exits by itself after 30 minutes with no open sessions and
-          no requests. <code>nibble stop</code> stops it sooner.
+          and your AI apps share one daemon when they run as the same user and find the same runtime folder:
+          <code>NIBBLE_RUNTIME_DIR</code> if it is set, otherwise <code>$XDG_RUNTIME_DIR/nibble</code> when
+          that folder is private to you, otherwise <code>~/.local/state/nibble/run</code>. If they do not,
+          <code>nibble pending</code> in your terminal does not see your agent's sessions. The daemon exits by
+          itself after 30 minutes with no open sessions and no requests. <code>nibble stop</code> stops it
+          sooner.
         </p>
         <p>
           The daemon reads your rules in <code>~/.config/nibble/security.json</code> once. After you change
@@ -348,8 +350,13 @@ nibble --help</code></pre>
 ]'</code></pre>
         <p>
           Your rules decide what runs straight away. At the default level, <code>final</code>, typing and
-          ordinary clicks run, and a click that looks like submitting, paying, sending or deleting is held for
-          your approval.
+          ordinary clicks run. A click on a control whose label looks like submitting, applying, paying,
+          buying, sending, publishing, deleting or confirming is held for your approval, and so are a click on
+          a button with no label and <code>Enter</code> pressed in an ordinary text field.
+        </p>
+        <p>
+          The command line checks actions the same way as the MCP server: 1 to 100 actions, no unknown fields,
+          and the <a href="#tools">same size limits</a>. A request larger than 1 MB is refused.
         </p>
       </section>
 
@@ -409,9 +416,10 @@ nibble --help</code></pre>
             <dd>
               <p>
                 Opens a visible window at the address. Sign in, then press <kbd>Enter</kbd> in the terminal to
-                save the login, encrypted with a key kept in your system keychain, under the profile name.
-                Profile names are 1 to 40 lowercase letters, digits and hyphens. Agents use it with
-                <code>open --profile</code> or <code>replay --profile</code>.
+                save the login, encrypted, under the profile name. The key is kept in your system keychain
+                (<code>secret-tool</code> on Linux), or in the <code>NIBBLE_KEY</code> environment variable on
+                a computer with no keychain tool. Profile names are 1 to 40 lowercase letters, digits and
+                hyphens. Agents use it with <code>open --profile</code> or <code>replay --profile</code>.
               </p>
             </dd>
           </div>
@@ -487,7 +495,8 @@ Remote role on the payments team. …</code></pre>
               <tr>
                 <th scope="row">2</th>
                 <td>
-                  Wrong usage: an unknown command or option, a missing argument, or JSON that is not valid.
+                  Wrong usage: an unknown command or option, a missing argument, JSON that is not valid, or a
+                  <code>--params</code> file that cannot be read.
                 </td>
               </tr>
               <tr>
@@ -611,7 +620,10 @@ Remote role on the payments team. …</code></pre>
           <li>
             There is no tool to approve, deny, take over, resume or log in. A call to an owner operation, such
             as <code>approve</code> or <code>takeover</code>, is answered with:
-            <q>Only the owner can approve, deny, take over, resume or log in.</q>
+            <q
+              >Only the owner can approve, deny, take over, resume or log in. Ask the owner to do that, then
+              check sessions.</q
+            >
           </li>
           <li>
             If the connection to the daemon is lost during a call, <code>look</code>,
@@ -642,7 +654,9 @@ Remote role on the payments team. …</code></pre>
           </li>
           <li>
             <code>takeover</code> and <code>login</code> open a browser window you can see, so they need a
-            desktop session on the computer Nibble runs on.
+            desktop session on the computer Nibble runs on. Those windows, saving a login to a real system
+            keychain and the owner commands' key handling have been tested only with stand-ins (a headless
+            browser, a fake keychain, a simulated terminal), not on a real desktop.
           </li>
           <li>Nibble is not published to npm, so it is installed from source.</li>
           <li>

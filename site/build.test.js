@@ -271,14 +271,21 @@ test("the docs page names every command, option and MCP tool that main has", asy
   for (const command of [...commands, "mcp"]) {
     assert.ok(text.includes(`nibble ${command}`), `docs.html does not document nibble ${command}`);
   }
-  // Each option must appear in a command's own synopsis, except the two that apply to every command.
-  const synopses = [...(await dom("site/docs.html")).querySelectorAll("dl.commands dt")]
-    .map((dt) => dt.textContent)
-    .join("\n");
-  for (const option of options) {
-    const where = ["--json", "--help"].includes(option) ? text : synopses;
-    assert.ok(where.includes(option), `docs.html does not document ${option}`);
+  // Each command's options must appear in that command's own synopsis on the page.
+  const synopses = [...(await dom("site/docs.html")).querySelectorAll("dl.commands dt")].map((dt) =>
+    dt.textContent.replace(/\s+/g, " ").trim(),
+  );
+  for (const [, command, rest] of help.matchAll(/^  ([a-z]+) ([^\n]*)$/gm)) {
+    const own = synopses.find(
+      (line) => line.startsWith(`nibble ${command} `) || line === `nibble ${command}`,
+    );
+    assert.ok(own, `docs.html has no synopsis for nibble ${command}`);
+    for (const [option] of rest.split(/ {2,}/)[0].matchAll(/--[a-z]+/g)) {
+      assert.ok(own.includes(option), `docs.html does not list ${option} for nibble ${command}`);
+    }
   }
+  for (const option of ["--json", "--help"]) assert.ok(text.includes(option), `docs.html omits ${option}`);
+  assert.ok(options.length > 0);
   const tools = (await dom("site/docs.html")).querySelectorAll("#mcp table tbody th code");
   assert.deepEqual(
     [...tools].map((el) => el.textContent),
