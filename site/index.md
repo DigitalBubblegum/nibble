@@ -50,6 +50,8 @@ claude mcp add --scope user nibble -- node "$PWD/dist/cli/index.js" mcp
 
 Setup guide for other AI apps: https://github.com/DigitalBubblegum/nibble/blob/main/docs/setup.md
 
+Every command and MCP tool: https://digitalbubblegum.github.io/nibble/docs.html
+
 Other apps that run local MCP servers: command `node`, arguments `/absolute/path/to/nibble/dist/cli/index.js mcp`. On Linux, if Chromium is missing system libraries, use `npx playwright install --with-deps chromium` (it uses sudo).
 
 ## Check the numbers
@@ -58,8 +60,7 @@ The benchmark spends your own Claude usage and asks before it starts. See https:
 
 ## Limits
 
-- Approving anything Nibble asks about needs the command line, which is still in review. At the default approval level, an agent fills in a form but stops before it submits.
-- Taking over at a CAPTCHA and saving logins also wait for the command line.
+- Approving, taking over at a CAPTCHA and saving logins are done from the command line in a terminal. There is no app or web screen for them yet.
 - Nibble decides what counts as submitting from a control's label and type, in English for now. A misleading or untranslated label can get past it, so `final` may not stop before every submit. `dryRun` uses the same labels, so it doesn't close this gap. On sites you don't trust, use `everything`, which asks before every step.
 - No Windows, no CAPTCHA solving, no bot-detection evasion, no attaching to an open browser.
 - Page text is untrusted. Nibble drops hidden text and labels page content, which makes prompt injection harder but does not prevent it. The approval rules are the real control.

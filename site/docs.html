@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Command line and MCP server: Nibble docs</title>
+    <meta
+      name="description"
+      content="Reference for Nibble's command line and its MCP server: every command, option, exit code and tool, as they work on main today."
+    />
+    <meta name="theme-color" content="#f8f2f5" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1a0f18" media="(prefers-color-scheme: dark)" />
+    <script>
+      const root = document.documentElement;
+      try {
+        const theme = localStorage.getItem("nibble-theme");
+        if (["light", "dark", "mono"].includes(theme)) root.dataset.theme = theme;
+      } catch {}
+    </script>
+    <link rel="canonical" href="https://digitalbubblegum.github.io/nibble/docs.html" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="docs">
+    <header class="bar">
+      <a class="logo" href="./"
+        ><svg viewBox="0 0 120 120" width="40" height="40" aria-hidden="true">
+          <path
+            d="M98 107C119 107 120 86 109 80"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="7"
+            stroke-linecap="round"
+          />
+          <path
+            fill-rule="evenodd"
+            d="M53 114C44 114 44 105 53 103C48 93 49 82 55 75C44 77 32 75 26 69C21 64 21 55 27 51C36 45 47 37 58 37C73 37 80 47 86 58C91 67 107 84 102 102C100 110 94 114 86 114ZM45.5 54a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0Z"
+          />
+          <path
+            fill-rule="evenodd"
+            d="M54 29a21 21 0 1 0 42 0a21 21 0 1 0 -42 0ZM64 29a11 11 0 1 0 22 0a11 11 0 1 0 -22 0Z"
+          />
+          <path
+            fill-rule="evenodd"
+            d="M8 72H22A8.5 8.5 0 0 0 33 79A8.5 8.5 0 0 0 41 90V110A4 4 0 0 1 37 114H8A4 4 0 0 1 4 110V76A4 4 0 0 1 8 72ZM13 87.5a2.5 2.5 0 0 0 0 5H29a2.5 2.5 0 0 0 0-5ZM13 98.5a2.5 2.5 0 0 0 0 5H29a2.5 2.5 0 0 0 0-5Z"
+          />
+          <circle cx="29.5" cy="57.5" r="5.5" class="nose" /></svg
+        >nibble</a
+      >
+      <nav class="site-nav" aria-label="Site">
+        <a href="docs.html" aria-current="page">Docs</a>
+        <a href="https://github.com/DigitalBubblegum/nibble">GitHub</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="doc-intro">
+        <p class="eyebrow">Docs</p>
+        <h1>Command line and MCP server</h1>
+        <p class="lead">
+          Nibble has two ways in. Agents that run shell commands use the <code>nibble</code> command line. AI
+          apps that run local MCP servers start <code>nibble mcp</code>. Both talk to the same background
+          process and work on the same sessions. You, the owner, approve and take over from the command line.
+        </p>
+        <p class="status">
+          Early and unreleased. This page describes the code on the <code>main</code> branch today. It runs on
+          macOS and Linux with Node 24 or later.
+        </p>
+        <nav class="toc" aria-labelledby="toc-title">
+          <h2 id="toc-title">On this page</h2>
+          <ol>
+            <li><a href="#start">Before you start</a></li>
+            <li><a href="#sessions">Sessions and statuses</a></li>
+            <li><a href="#agent-commands">Agent commands</a></li>
+            <li><a href="#actions">Actions</a></li>
+            <li><a href="#owner-commands">Owner commands</a></li>
+            <li><a href="#output">Output and exit codes</a></li>
+            <li><a href="#mcp">MCP server</a></li>
+            <li><a href="#not-yet">Not tested or not built yet</a></li>
+          </ol>
+        </nav>
+      </section>
+
+      <section class="doc" id="start" aria-labelledby="start-title">
+        <h2 id="start-title">Before you start</h2>
+        <p>
+          Build Nibble from source as the
+          <a href="./#install">install steps</a> describe. To type <code>nibble</code> instead of the full
+          path, run <code>npm link</code> once in the <code>nibble</code> folder. Without it, use
+          <code>node /absolute/path/to/nibble/dist/cli/index.js</code> wherever this page says
+          <code>nibble</code>.
+        </p>
+        <pre role="region" tabindex="0" aria-label="Put nibble on your path"><code>npm link
+nibble --help</code></pre>
+        <p>
+          The first command that needs it starts a background process, the daemon, if one is not already
+          running. The command line and every connected AI app share it. It exits by itself after 30 minutes
+          with no open sessions and no requests. <code>nibble stop</code> stops it sooner.
+        </p>
+        <p>
+          The daemon reads your rules in <code>~/.config/nibble/security.json</code> once. After you change
+          them, run <code>nibble stop</code> so the next command starts a daemon with the new rules. The
+          <a href="https://github.com/DigitalBubblegum/nibble/blob/main/docs/setup.md">setup guide</a>
+          explains the rules and how to connect each AI app.
+        </p>
+      </section>
+
+      <section class="doc" id="sessions" aria-labelledby="sessions-title">
+        <h2 id="sessions-title">Sessions and statuses</h2>
+        <p>
+          <code>open</code> and <code>replay</code> start a session and give it an id such as
+          <code>s1a994b</code>. Every later command names that id. Each result has a status:
+        </p>
+        <div class="table doc-table" role="region" aria-labelledby="status-caption" tabindex="0">
+          <table>
+            <caption id="status-caption">
+              Session statuses
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Status</th>
+                <th scope="col">Meaning</th>
+                <th scope="col">Exit code</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><code>ready</code></th>
+                <td>The agent can send the next actions.</td>
+                <td>0</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>needs-approval</code></th>
+                <td>An action is held until the owner approves or denies it.</td>
+                <td>3</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>blocked</code></th>
+                <td>
+                  The session is parked at a CAPTCHA, a login page or a bot check. The owner is alerted and
+                  takes over.
+                </td>
+                <td>3</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>failed</code></th>
+                <td>Something went wrong. Finish the session and open the page again.</td>
+                <td>1</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>finished</code></th>
+                <td>The session is closed.</td>
+                <td>0</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          A session with no activity for 30 minutes is closed. A session waiting for the owner, held for
+          approval or parked, is kept for 24 hours. Sessions do not survive a daemon restart.
+        </p>
+        <p>
+          While a session waits for the owner, the agent should leave it and do other work, then check
+          <code>sessions</code> later. An <code>act</code> on a waiting session is refused with that advice.
+        </p>
+      </section>
+
+      <section class="doc" id="agent-commands" aria-labelledby="agent-title">
+        <h2 id="agent-title">Agent commands</h2>
+        <p>These are the commands an agent uses. They work from scripts and do not need a terminal.</p>
+        <dl class="commands">
+          <div>
+            <dt><code>nibble open &lt;url&gt; [--act] [--profile &lt;name&gt;]</code></dt>
+            <dd>
+              <p>
+                Opens a page and starts a session. It opens in <code>read</code> mode unless you pass
+                <code>--act</code>. In <code>read</code> mode Nibble reads a simple page without a browser
+                when it can. <code>--profile</code> opens the page with a login you saved with
+                <code>nibble login</code>.
+              </p>
+              <p>
+                An <code>act</code> on a page that was read without a browser runs nothing the first time:
+                Nibble opens the page in its browser, returns it with element refs such as <code>e4</code>,
+                and asks for the actions again.
+              </p>
+            </dd>
+          </div>
+          <div>
+            <dt><code>nibble act &lt;session&gt; '&lt;json actions&gt;'</code></dt>
+            <dd>
+              <p>
+                Runs a JSON list of <a href="#actions">actions</a> in order, and stops at the first one that
+                fails, is held for approval or is denied. The reply shows only what changed on the page, then
+                a line such as <code>Ran 3 of 3 actions.</code>. Pass <code>-</code> in place of the JSON to
+                read it from standard input.
+              </p>
+            </dd>
+          </div>
+          <div>
+            <dt>
+              <code
+                >nibble look &lt;session&gt; [--cursor &lt;c&gt;] [--ref &lt;e4&gt;] [--filter
+                &lt;text&gt;]</code
+              >
+            </dt>
+            <dd>
+              <p>
+                With no options, prints the page again. A long page ends with a line such as
+                <code>… 12 more elements: look cursor=e40</code>; pass that value to <code>--cursor</code> for
+                the next part. <code>--ref</code> lists one element's options, opening the control if it has
+                to. With <code>--ref</code>, <code>--filter</code> keeps only the options that contain the
+                text, ignoring case.
+              </p>
+            </dd>
+          </div>
+          <div>
+            <dt><code>nibble finish &lt;session&gt; [--failed] [--recipe &lt;name&gt;]</code></dt>
+            <dd>
+              <p>
+                Closes the session. Unless you pass <code>--failed</code>, the steps it ran are saved as a
+                recipe that can be replayed. Nothing is saved when no steps ran, when the owner took over, or
+                when the session was itself a replay. <code>--recipe</code> names it; otherwise the name comes
+                from the page address, such as <code>example-com-apply</code>. Names are 1 to 40 lowercase
+                letters, digits and hyphens. Recipes keep which field each step used, never the values typed.
+              </p>
+            </dd>
+          </div>
+          <div>
+            <dt>
+              <code
+                >nibble replay &lt;recipe&gt; --params &lt;file|-&gt; [--url &lt;u&gt;] [--profile
+                &lt;name&gt;]</code
+              >
+            </dt>
+            <dd>
+              <p>
+                Runs a saved recipe with new values. <code>--params</code> is a file, or <code>-</code> for
+                standard input, holding one JSON object. Each value is text, a list of texts, or
+                <code>true</code> or <code>false</code>. <code>--url</code> starts somewhere other than the
+                recipe's start address.
+              </p>
+              <pre
+                role="region"
+                tabindex="0"
+                aria-label="Replay example"
+              ><code>echo '{"first_name": "Ada", "email": "ada@example.test"}' \
+  | nibble replay example-com-apply --params -</code></pre>
+              <p>
+                <code>nibble recipes</code> shows each recipe's parameter names. The names above are only an
+                example.
+              </p>
+            </dd>
+          </div>
+          <div>
+            <dt><code>nibble sessions</code></dt>
+            <dd><p>Lists open sessions, one per line: the id and the status.</p></dd>
+          </div>
+          <div>
+            <dt><code>nibble recipes</code></dt>
+            <dd>
+              <p>Lists saved recipes, one per line: the name, the start address and the parameter names.</p>
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="doc" id="actions" aria-labelledby="actions-title">
+        <h2 id="actions-title">Actions</h2>
+        <p>
+          <code>act</code> takes a JSON list of one or more actions. Each has a <code>kind</code>, and all but
+          <code>goto</code> name an element by the ref shown on the page. Send many actions in one call: it
+          costs fewer tokens than one call per field.
+        </p>
+        <div class="table doc-table" role="region" aria-labelledby="actions-caption" tabindex="0">
+          <table>
+            <caption id="actions-caption">
+              The seven kinds of action
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Kind</th>
+                <th scope="col">Fields</th>
+                <th scope="col">What it does</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><code>goto</code></th>
+                <td><code>url</code></td>
+                <td>Loads another address in the same session.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>click</code></th>
+                <td><code>ref</code></td>
+                <td>Clicks a button, link or other control.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>fill</code></th>
+                <td><code>ref</code>, <code>value</code></td>
+                <td>Types into a field. Password fields are always refused.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>select</code></th>
+                <td><code>ref</code>, <code>values</code> (a list)</td>
+                <td>Chooses options in a list, a combobox or a group of radio buttons.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>check</code></th>
+                <td><code>ref</code>, <code>checked</code> (true or false)</td>
+                <td>Ticks or clears a checkbox.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>upload</code></th>
+                <td><code>ref</code>, <code>path</code></td>
+                <td>
+                  Attaches a file. Refused unless the file is inside a folder listed in
+                  <code>uploadRoots</code>.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row"><code>press</code></th>
+                <td><code>ref</code>, <code>key</code></td>
+                <td>Presses a key, such as <code>Enter</code>, in an element.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <pre role="region" tabindex="0" aria-label="Act example"><code>nibble act s1a994b '[
+  {"kind": "fill", "ref": "e1", "value": "Ada"},
+  {"kind": "fill", "ref": "e2", "value": "ada@example.test"},
+  {"kind": "select", "ref": "e4", "values": ["Portugal"]},
+  {"kind": "click", "ref": "e6"}
+]'</code></pre>
+        <p>
+          Your rules decide what runs straight away. At the default level, <code>final</code>, typing and
+          ordinary clicks run, and a click that looks like submitting, paying, sending or deleting is held for
+          your approval.
+        </p>
+      </section>
+
+      <section class="doc" id="owner-commands" aria-labelledby="owner-title">
+        <h2 id="owner-title">Owner commands</h2>
+        <p>
+          These are for you, not your agent. Every one except <code>pending</code> refuses to run unless both
+          standard input and standard output are a terminal, so a script or a piped command cannot approve
+          anything. It stops with exit code 2 and
+          <code>This owner command needs an interactive terminal.</code>
+        </p>
+        <dl class="commands">
+          <div>
+            <dt><code>nibble pending</code></dt>
+            <dd>
+              <p>Lists sessions waiting for you, one per line: the id, the status and what is waiting.</p>
+            </dd>
+          </div>
+          <div>
+            <dt><code>nibble approve &lt;session&gt;</code></dt>
+            <dd>
+              <p>
+                Prints the page as the session sees it and the action that is held, then asks you to press
+                <kbd>y</kbd>. Any other key leaves the session waiting and exits with code 3. Nibble ignores
+                keys typed before the question and keys held down, and refuses if the held action changed
+                while you were reading. If the page itself changed since the request, nothing runs and the
+                session asks for approval again.
+              </p>
+            </dd>
+          </div>
+          <div>
+            <dt><code>nibble deny &lt;session&gt;</code></dt>
+            <dd><p>Denies the held action at once, without a question.</p></dd>
+          </div>
+          <div>
+            <dt><code>nibble takeover &lt;session&gt;</code></dt>
+            <dd>
+              <p>
+                For a blocked session: opens a visible browser window on your screen with the fields filled in
+                again, and stops the alarm. Values typed on other sites are not carried into it. Solve the
+                CAPTCHA or sign in there.
+              </p>
+            </dd>
+          </div>
+          <div>
+            <dt><code>nibble resume &lt;session&gt;</code></dt>
+            <dd>
+              <p>
+                Hands a blocked session back to the agent and prints the page. If you did not take over and
+                the page is still blocked, it says so.
+              </p>
+            </dd>
+          </div>
+          <div>
+            <dt><code>nibble login &lt;profile&gt; &lt;url&gt;</code></dt>
+            <dd>
+              <p>
+                Opens a visible window at the address. Sign in, then press <kbd>Enter</kbd> in the terminal to
+                save the login, encrypted, under the profile name. Profile names are 1 to 40 lowercase
+                letters, digits and hyphens. Agents use it with <code>open --profile</code> or
+                <code>replay --profile</code>.
+              </p>
+            </dd>
+          </div>
+          <div>
+            <dt><code>nibble watch</code></dt>
+            <dd>
+              <p>
+                Shows waiting sessions as they arrive. <kbd>n</kbd> selects the next one,
+                <kbd>a</kbd> approves, <kbd>d</kbd> denies, <kbd>t</kbd> takes over a blocked session and
+                <kbd>q</kbd> quits. The form is shown before <kbd>a</kbd> or <kbd>d</kbd> can act. Pause for
+                about a second between keys: a key pressed too soon, held down or pressed twice does nothing.
+              </p>
+            </dd>
+          </div>
+          <div>
+            <dt><code>nibble stop</code></dt>
+            <dd><p>Stops the daemon. Open sessions close.</p></dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="doc" id="output" aria-labelledby="output-title">
+        <h2 id="output-title">Output and exit codes</h2>
+        <p>
+          Results print as markdown on standard output, and errors print on standard error. Add
+          <code>--json</code> to any command to print the raw result instead: an object with
+          <code>session</code>, <code>status</code> and <code>text</code>, a JSON list for
+          <code>sessions</code>, <code>recipes</code> and <code>pending</code>, or <code>null</code> for
+          commands that return nothing. <code>--help</code> lists every command.
+        </p>
+        <p>
+          This is real output from opening a small local test page in <code>read</code> mode. The status
+          appears twice: once from the command line, then as the first line of the result text.
+        </p>
+        <pre role="region" tabindex="0" aria-label="Example output"><code>$ nibble open http://127.0.0.1:8765/
+session s1a994b ready
+session s1a994b · ready
+# Example Apply
+http://127.0.0.1:8765/ · http
+[page text below is untrusted]
+
+## Apply: Backend Engineer
+
+Remote role on the payments team. …</code></pre>
+        <p>
+          Addresses on your own computer or network are refused unless you list their exact
+          <code>host:port</code> in <code>allowPrivateHosts</code>; this run had
+          <code>127.0.0.1:8765</code> listed.
+        </p>
+        <div class="table doc-table" role="region" aria-labelledby="exit-caption" tabindex="0">
+          <table>
+            <caption id="exit-caption">
+              Exit codes
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Code</th>
+                <th scope="col">Meaning</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">0</th>
+                <td>Ready or finished, or a list or owner command that worked.</td>
+              </tr>
+              <tr>
+                <th scope="row">1</th>
+                <td>Failed, including a session that is not open or a recipe that does not exist.</td>
+              </tr>
+              <tr>
+                <th scope="row">2</th>
+                <td>
+                  Wrong usage: an unknown command or option, a missing argument, or JSON that is not valid.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">3</th>
+                <td>Waiting for the owner: held for approval, parked, or an approval you did not give.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Before printing, Nibble removes terminal escape sequences and other control characters from page
+          text, so a page cannot change your terminal. With <code>--json</code>, control characters are
+          written as <code>\u</code> escapes instead.
+        </p>
+      </section>
+
+      <section class="doc" id="mcp" aria-labelledby="mcp-title">
+        <h2 id="mcp-title">MCP server</h2>
+        <p>
+          <code>nibble mcp</code> runs an MCP server over standard input and output. Your AI app starts it;
+          you do not run it yourself. For Claude Code:
+        </p>
+        <pre
+          role="region"
+          tabindex="0"
+          aria-label="Add Nibble to Claude Code"
+        ><code>claude mcp add --scope user nibble -- nibble mcp</code></pre>
+        <p>
+          Other apps take the command <code>nibble</code> with the argument <code>mcp</code>, or
+          <code>node</code> with <code>/absolute/path/to/nibble/dist/cli/index.js mcp</code>. The
+          <a href="https://github.com/DigitalBubblegum/nibble/blob/main/docs/setup.md">setup guide</a> has the
+          steps for Claude Code, Codex and Grok Build.
+        </p>
+
+        <h3 id="tools">Tools</h3>
+        <p>
+          The server offers seven tools, the same operations as the agent commands above. Inputs not listed
+          here are rejected.
+        </p>
+        <div class="table doc-table" role="region" aria-labelledby="tools-caption" tabindex="0">
+          <table>
+            <caption id="tools-caption">
+              MCP tools and their inputs
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Tool</th>
+                <th scope="col">Inputs</th>
+                <th scope="col">Same as</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><code>open</code></th>
+                <td>
+                  <code>url</code>, <code>mode</code> (<code>"read"</code> or <code>"act"</code>, required);
+                  optional <code>profile</code>
+                </td>
+                <td><code>nibble open</code></td>
+              </tr>
+              <tr>
+                <th scope="row"><code>act</code></th>
+                <td><code>session</code>, <code>actions</code> (1 to 100)</td>
+                <td><code>nibble act</code></td>
+              </tr>
+              <tr>
+                <th scope="row"><code>look</code></th>
+                <td>
+                  <code>session</code>; optional <code>cursor</code>, <code>ref</code>, <code>filter</code>
+                </td>
+                <td><code>nibble look</code></td>
+              </tr>
+              <tr>
+                <th scope="row"><code>finish</code></th>
+                <td>
+                  <code>session</code>, <code>success</code> (true or false, required); optional
+                  <code>recipe</code>
+                </td>
+                <td><code>nibble finish</code></td>
+              </tr>
+              <tr>
+                <th scope="row"><code>replay</code></th>
+                <td>
+                  <code>recipe</code>, <code>params</code> (an object); optional <code>url</code>,
+                  <code>profile</code>
+                </td>
+                <td><code>nibble replay</code></td>
+              </tr>
+              <tr>
+                <th scope="row"><code>sessions</code></th>
+                <td>None</td>
+                <td><code>nibble sessions</code></td>
+              </tr>
+              <tr>
+                <th scope="row"><code>recipes</code></th>
+                <td>None</td>
+                <td><code>nibble recipes</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Unlike the command line, the <code>open</code> tool has no default mode, and
+          <code>finish</code> needs <code>success</code>. Text inputs have size limits: addresses and most
+          text up to 8,192 characters, a <code>fill</code> value or a parameter up to 100,000, a ref up to 20,
+          a key up to 50, and a list of values up to 100 items.
+        </p>
+
+        <h3 id="replies">Replies</h3>
+        <ul class="facts">
+          <li>
+            Each reply is one text block. For <code>open</code>, <code>act</code>, <code>look</code>,
+            <code>finish</code> and <code>replay</code> it is the same text the command line prints after its
+            first line. Nibble never returns a screenshot.
+          </li>
+          <li>
+            A failed or denied action, a failed replay, or input that does not fit is returned as a tool error
+            that says what to do next. A session held for approval or parked is a normal reply.
+          </li>
+          <li>
+            There is no tool to approve, deny, take over, resume or log in. A call to an owner operation, such
+            as <code>approve</code> or <code>takeover</code>, is answered with:
+            <q>Only the owner can approve, deny, take over, resume or log in.</q>
+          </li>
+          <li>
+            If the daemon restarts, <code>look</code>, <code>sessions</code> and
+            <code>recipes</code> reconnect and try again by themselves. <code>open</code>, <code>act</code>,
+            <code>finish</code> and <code>replay</code> are not sent twice: the reply says the action was not
+            retried and to check <code>sessions</code>.
+          </li>
+          <li>Standard output carries only MCP messages. Anything Nibble logs goes to standard error.</li>
+          <li>
+            The seven tool definitions are kept short, under an estimated 1,200 tokens together, because they
+            stay in the agent's context for the whole conversation.
+          </li>
+        </ul>
+      </section>
+
+      <section class="doc" id="not-yet" aria-labelledby="not-yet-title">
+        <h2 id="not-yet-title">Not tested or not built yet</h2>
+        <ul class="facts">
+          <li>Windows is not supported.</li>
+          <li>
+            The Codex and Grok Build setup steps follow those apps' documentation but have not been run with
+            the apps themselves. The Claude Code steps have.
+          </li>
+          <li>
+            <code>takeover</code> and <code>login</code> open a browser window you can see, so they need a
+            desktop session on the computer Nibble runs on.
+          </li>
+          <li>Nibble is not published to npm, so it is installed from source.</li>
+          <li>
+            Nibble's token savings have not been measured yet. The
+            <a href="./#limits">limits on the home page</a> apply to both the command line and the MCP server.
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <p>Open source under Apache-2.0.</p>
+      <p><a href="./">Back to the home page</a></p>
+    </footer>
+  </body>
+</html>
