@@ -85,7 +85,9 @@ export class Recorder {
         .toLowerCase();
       return values.some((value) => text.includes(value));
     };
-    if (holdsValue([cleanedStart])) {
+    const addressHolds = (addresses: string[]): boolean =>
+      addresses.some((address) => this.holdsOutsideHost(address, values));
+    if (addressHolds([cleanedStart])) {
       throw new Error(
         "Save failed: the start URL contains a value entered in this run, so the recipe would store it. Start from a page whose address holds no personal value.",
       );
@@ -99,7 +101,7 @@ export class Recorder {
         );
       }
       if (action.kind === "goto") {
-        if (holdsValue([this.urls.stripQuery(action.url)])) {
+        if (addressHolds([this.urls.stripQuery(action.url)])) {
           throw new Error(
             `Save failed at step ${number}: the address contains a value entered in this run, so the recipe would store it. Record again without that step.`,
           );
@@ -122,11 +124,35 @@ export class Recorder {
           `Save failed at step ${number}: clicking this ${target.role} would store the choice in the recipe. Set the field with select or check and record again.`,
         );
       }
-      if (holdsValue([target.label, target.group ?? "", ...target.frames])) {
+      if (holdsValue([target.label, target.group ?? ""]) || addressHolds(target.frames)) {
         throw new Error(
           `Save failed at step ${number}: the target's name contains a value entered in this run, so the recipe would store it. Record again without that step.`,
         );
       }
+    });
+  }
+
+  /**
+   * Finds a value anywhere in an address, as written and decoded, except a match that lies wholly
+   * inside the host and port, which name the site. A match that crosses into the scheme, the user
+   * part or the path still counts. Text that is not an http or https address is checked whole.
+   */
+  private holdsOutsideHost(address: string, values: string[]): boolean {
+    const split = this.urls.splitHost(address) ?? { before: address, host: "", after: "" };
+    const forms = [
+      [split.before, split.host, split.after],
+      [this.decoded(split.before), this.decoded(split.host), this.decoded(split.after)],
+    ];
+    return forms.some(([before = "", host = "", after = ""]) => {
+      const text = `${before}${host}${after}`.toLowerCase();
+      const hostStart = before.toLowerCase().length;
+      const hostEnd = hostStart + host.toLowerCase().length;
+      return values.some((value) => {
+        for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + 1)) {
+          if (at < hostStart || at + value.length > hostEnd) return true;
+        }
+        return false;
+      });
     });
   }
 
