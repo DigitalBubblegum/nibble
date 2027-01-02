@@ -10,7 +10,24 @@ concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
+  # The site's own checks run in a job that cannot publish, so the packages that npm ci
+  # installs never run next to the Pages token. Deploy waits for them to pass.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node site/build.js --check
+      - run: node --test "site/*.test.js"
   deploy:
+    needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
