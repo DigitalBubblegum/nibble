@@ -1,4 +1,6 @@
 const GENERIC_HANDLERS = /^(index|default)\.(php|html?|aspx?)$/i;
+/** Scheme and authority as the URL parser reads them: the authority ends at the first /, \, ? or #. */
+const SCHEME_AND_AUTHORITY = /^[a-z][a-z0-9+.-]*:[\\/]*[^/\\?#]*/i;
 
 export class RecipeUrls {
   parse(url: string): URL {
@@ -15,6 +17,26 @@ export class RecipeUrls {
 
   origin(url: string): string {
     return this.httpUrl(url).origin;
+  }
+
+  /**
+   * The parts of an address that could hold a value someone typed: everything but the scheme,
+   * host and port, both as parsed and as written. The host and port name the site itself, so a
+   * short typed value that happens to appear in them, such as 100 in port 41003, is no reason to
+   * refuse a save. Text that is not an http or https URL is returned whole.
+   */
+  valueBearingParts(url: string): string[] {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return [url];
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return [url];
+    const written = url.trim();
+    const authority = SCHEME_AND_AUTHORITY.exec(written);
+    const rest = authority === null ? written : written.slice(authority[0].length);
+    return [parsed.username, parsed.password, `${parsed.pathname}${parsed.search}${parsed.hash}`, rest];
   }
 
   stripQuery(url: string): string {

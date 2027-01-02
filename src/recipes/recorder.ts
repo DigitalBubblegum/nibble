@@ -85,7 +85,7 @@ export class Recorder {
         .toLowerCase();
       return values.some((value) => text.includes(value));
     };
-    if (holdsValue([cleanedStart])) {
+    if (holdsValue(this.urls.valueBearingParts(cleanedStart))) {
       throw new Error(
         "Save failed: the start URL contains a value entered in this run, so the recipe would store it. Start from a page whose address holds no personal value.",
       );
@@ -99,7 +99,7 @@ export class Recorder {
         );
       }
       if (action.kind === "goto") {
-        if (holdsValue([this.urls.stripQuery(action.url)])) {
+        if (holdsValue(this.urls.valueBearingParts(this.urls.stripQuery(action.url)))) {
           throw new Error(
             `Save failed at step ${number}: the address contains a value entered in this run, so the recipe would store it. Record again without that step.`,
           );
@@ -122,7 +122,8 @@ export class Recorder {
           `Save failed at step ${number}: clicking this ${target.role} would store the choice in the recipe. Set the field with select or check and record again.`,
         );
       }
-      if (holdsValue([target.label, target.group ?? "", ...target.frames])) {
+      const frameParts = target.frames.flatMap((frame) => this.urls.valueBearingParts(frame));
+      if (holdsValue([target.label, target.group ?? "", ...frameParts])) {
         throw new Error(
           `Save failed at step ${number}: the target's name contains a value entered in this run, so the recipe would store it. Record again without that step.`,
         );
